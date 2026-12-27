@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -63,7 +64,6 @@ private fun artLook(key: String): ArtLook? = when (key) {
     "mode" -> ArtLook(IosColors::green, GlassIcons.Shield)
     "monitor" -> ArtLook(IosColors::red, GlassIcons.Waveform)
     "ai" -> ArtLook(IosColors::purple, GlassIcons.Sparkles)
-    "tour" -> ArtLook(IosColors::teal, GlassIcons.Compass)
     "routing" -> ArtLook(IosColors::orange, GlassIcons.Routing)
     "setup" -> ArtLook(IosColors::mint, GlassIcons.Wand)
     "per-app" -> ArtLook(IosColors::purple, GlassIcons.Apps)
@@ -207,7 +207,20 @@ fun GlassChip(label: String, selected: Boolean, enabled: Boolean = true, onClick
             .heightIn(min = 36.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(shape)
-            .background(if (selected) c.tint else c.fill2)
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(c.neonTeal.copy(alpha = 0.85f), c.neonViolet.copy(alpha = 0.9f)),
+                            ),
+                        )
+                        .glassFacets(shape, c, intensity = 0.7f)
+                        .glassRim(shape, c, 1.2.dp)
+                } else {
+                    Modifier.glassModule(c, shape)
+                },
+            )
             .selectable(selected, remember { MutableInteractionSource() }, glassRowIndication(), enabled, Role.RadioButton, onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -291,7 +304,11 @@ fun GlassInfoRow(title: String, body: String) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.size(22.dp).clip(GlassShapes.capsule).background(c.tint), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(22.dp).clip(CircleShape)
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c.neonTeal, c.neonViolet))),
+            contentAlignment = Alignment.Center,
+        ) {
             Text("i", style = GlassType.footnote().copy(fontWeight = FontWeight.Bold), color = Color.White)
         }
         Column(Modifier.weight(1f)) {

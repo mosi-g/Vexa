@@ -3,7 +3,6 @@ package dev.cluvex.zedsecure.ui.glass
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -57,11 +56,16 @@ data class GlassColors(
     val translucent: Boolean,
     val reduced: Boolean,
     val wallpaper: GlassWallpaper,
+    // Vexa Liquid Glass neon accents, sampled from the app icon:
+    // emerald-teal glass on the left arm of the V, violet on the right.
+    val neonTeal: Color = Color(0xFF00E5C7),
+    val neonViolet: Color = Color(0xFF9D5CFF),
+    val neonGreen: Color = Color(0xFF2BFF6A),
 ) {
     fun pingColor(ms: Int?): Color = when {
         ms == null -> label3
         ms <= 0 -> red
-        ms < 200 -> green
+        ms < 200 -> neonGreen
         ms < 400 -> orange
         else -> red
     }
@@ -99,53 +103,60 @@ object IosColors {
 }
 
 object GlassPalette {
-    fun of(dark: Boolean, prefs: GlassPrefs): GlassColors {
+    /**
+     * Vexa Liquid Glass is always the dark neon glass look from the mockup and
+     * the app icon: near-black navy page, teal-green aurora on the start side,
+     * violet on the end side, translucent dark glass cards with a glowing
+     * teal-to-violet gradient rim. The requested light/dark choice is kept in
+     * settings but the Glass design itself renders dark, like the icon.
+     */
+    fun of(requestedDark: Boolean, prefs: GlassPrefs): GlassColors {
+        val dark = true
         val tinted = prefs.material == GlassMaterial.Tinted
         val reduced = prefs.reduceTransparency
-        val solidCell = if (dark) Color(0xFF1C1C1E) else Color.White
+        val solidCell = Color(0xFF0A1128)
         val module = when {
             reduced -> solidCell
-            dark && tinted -> Color(0xDB28282C)
-            dark -> Color(0x612C2C30)
-            tinted -> Color(0xD6FFFFFF)
-            else -> Color(0x80FFFFFF)
+            tinted -> Color(0xDB0D1738)
+            else -> Color(0xA60B1430)
         }
-        val chromeSolid = if (dark) Color(0xFF2C2C2E) else Color(0xFFF9F9FB)
+        val chromeSolid = Color(0xFF0D1738)
         val chrome = when {
             reduced -> chromeSolid
-            dark && tinted -> Color(0xDB242426)
-            dark -> Color(0x661E1E20)
-            tinted -> Color(0xCCFFFFFF)
-            else -> Color(0x61FFFFFF)
+            tinted -> Color(0xDB0E183A)
+            else -> Color(0x8C0A1230)
         }
+        // Blue was the old default accent; in the neon theme it becomes the
+        // icon's emerald-teal. Other accent choices keep their hue.
+        val tint = if (prefs.tint == GlassTint.Blue) Color(0xFF00E5C7) else IosColors.tint(prefs.tint, dark)
         return GlassColors(
             dark = dark,
-            tint = IosColors.tint(prefs.tint, dark),
-            label = if (dark) Color.White else Color.Black,
-            label2 = if (dark) Color(0x9EEBEBF5) else Color(0x9E3C3C43),
-            label3 = if (dark) Color(0x4DEBEBF5) else Color(0x4D3C3C43),
-            separator = if (dark) Color(0x1FFFFFFF) else Color(0x293C3C43),
-            fill = if (dark) Color(0x5C787880) else Color(0x33787880),
-            fill2 = if (dark) Color(0x3D767680) else Color(0x1F767680),
-            page = if (dark) Color.Black else Color(0xFFF2F2F7),
+            tint = tint,
+            label = Color.White,
+            label2 = Color(0xC7D8E2F2),
+            label3 = Color(0x8A9FB4CC),
+            separator = Color(0x2B8B7CFF),
+            fill = Color(0x402A3A5E),
+            fill2 = Color(0x2E22345A),
+            page = Color(0xFF030712),
             cell = if (prefs.glassLists) module else solidCell,
             solidCell = solidCell,
             chrome = chrome,
             chromeSolid = chromeSolid,
             module = module,
-            rimHi = if (dark) Color(0x94FFFFFF) else Color.White,
-            rimMid = if (dark) Color(0x12FFFFFF) else Color(0x47FFFFFF),
-            rimLo = if (dark) Color(0x42FFFFFF) else Color(0xCCFFFFFF),
-            highlight = if (dark) Color(0x38FFFFFF) else Color(0xF2FFFFFF),
-            platter = if (dark) Color(0x1CFFFFFF) else Color(0x12000000),
-            thumb = if (dark) Color(0x38FFFFFF) else Color(0xF5FFFFFF),
-            dim = if (dark) Color(0x6B000000) else Color(0x2E000000),
-            sheet = if (dark) Color(0xF51E1E20) else Color(0xF5F9F9FB),
-            menu = if (dark) Color(0xF528282A) else Color(0xF5FCFCFD),
-            green = IosColors.green(dark),
-            red = IosColors.red(dark),
-            orange = IosColors.orange(dark),
-            shadow = if (dark) Color(0x80000000) else Color(0x1F000000),
+            rimHi = Color(0xE600FFD9),
+            rimMid = Color(0x5900E5C7),
+            rimLo = Color(0xE68B3DFF),
+            highlight = Color(0x59BFFFF2),
+            platter = Color(0x3300E5C7),
+            thumb = Color(0xFF1B2A52),
+            dim = Color(0x8C01030A),
+            sheet = Color(0xF50A122C),
+            menu = Color(0xF50C1533),
+            green = Color(0xFF2BFF6A),
+            red = Color(0xFFFF4D6D),
+            orange = Color(0xFFFFB02E),
+            shadow = Color(0x99020A18),
             translucent = prefs.glassLists && !reduced,
             reduced = reduced,
             wallpaper = prefs.wallpaper,
@@ -153,39 +164,115 @@ object GlassPalette {
     }
 
     fun wallpaperTop(kind: GlassWallpaper, dark: Boolean): Color = when (kind) {
-        GlassWallpaper.Live -> if (dark) Color(0xFF17191E) else Color(0xFFE4E8EF)
-        GlassWallpaper.Lagoon -> if (dark) Color(0xFF031327) else Color(0xFFE2EFFF)
-        GlassWallpaper.Dusk -> if (dark) Color(0xFF1A0712) else Color(0xFFFFF0E6)
-        GlassWallpaper.Graphite -> if (dark) Color(0xFF121317) else Color(0xFFE1E5EC)
-        GlassWallpaper.Plain -> if (dark) Color.Black else Color(0xFFF2F2F7)
+        GlassWallpaper.Live -> Color(0xFF04141F)
+        GlassWallpaper.Lagoon -> Color(0xFF031A24)
+        GlassWallpaper.Dusk -> Color(0xFF140826)
+        GlassWallpaper.Graphite -> Color(0xFF070B18)
+        GlassWallpaper.Plain -> Color(0xFF030712)
     }
 }
 
+private val NeonTeal = Color(0xFF00E5C7)
+private val NeonViolet = Color(0xFF8B3DFF)
+
+/**
+ * Aurora wallpaper: very dark navy with teal-green and violet glows and
+ * flowing wave lines, plus faint diagonal facet seams echoing the glass V
+ * of the app icon. Always dark (see [GlassPalette.of]).
+ */
 fun DrawScope.drawGlassWallpaper(kind: GlassWallpaper, dark: Boolean) {
     when (kind) {
-        GlassWallpaper.Live -> drawRect(
-            Brush.verticalGradient(
-                0f to (if (dark) Color(0xFF17191E) else Color(0xFFE4E8EF)),
-                0.52f to (if (dark) Color(0xFF0B0C0F) else Color(0xFFECEEF3)),
-                1f to (if (dark) Color.Black else Color(0xFFF2F2F7)),
-            ),
-        )
-        GlassWallpaper.Lagoon -> {
-            drawRect(Brush.verticalGradient(listOf(if (dark) Color(0xFF031327) else Color(0xFFE2EFFF), if (dark) Color(0xFF010812) else Color(0xFFEEF5FA))))
-            ellipseGlow(0.82f, 0.06f, 0.85f, 0.42f, if (dark) Color(0x730091FF) else Color(0x5C0088FF))
-            ellipseGlow(0.08f, 0.58f, 0.80f, 0.40f, if (dark) Color(0x4700D2E0) else Color(0x4700C3D0))
+        GlassWallpaper.Plain -> drawRect(Color(0xFF030712))
+        GlassWallpaper.Graphite -> {
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color(0xFF070B18),
+                    0.55f to Color(0xFF04060F),
+                    1f to Color(0xFF0A0618),
+                ),
+            )
+            ellipseGlow(0.05f, 0.02f, 0.85f, 0.40f, Color(0x3300E5C7))
+            ellipseGlow(0.98f, 0.95f, 0.85f, 0.42f, Color(0x338B3DFF))
+            auroraWave(0.82f, 0.05f, NeonTeal.copy(alpha = 0.20f), NeonViolet.copy(alpha = 0.20f))
+            facetSeams(alpha = 0.05f)
         }
         GlassWallpaper.Dusk -> {
-            drawRect(Brush.verticalGradient(listOf(if (dark) Color(0xFF1A0712) else Color(0xFFFFF0E6), if (dark) Color(0xFF0A0410) else Color(0xFFF6EDFB))))
-            ellipseGlow(0.20f, 0.06f, 0.85f, 0.42f, if (dark) Color(0x61FF9230) else Color(0x5CFF8D28))
-            ellipseGlow(0.90f, 0.60f, 0.80f, 0.40f, if (dark) Color(0x52DB34F2) else Color(0x3DCB30E0))
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color(0xFF140826),
+                    0.52f to Color(0xFF070714),
+                    1f to Color(0xFF12041F),
+                ),
+            )
+            ellipseGlow(0.92f, 0.02f, 0.90f, 0.44f, Color(0x668B3DFF))
+            ellipseGlow(0.04f, 0.62f, 0.82f, 0.42f, Color(0x4000E5C7))
+            ellipseGlow(0.85f, 1.0f, 0.85f, 0.40f, Color(0x59B03DFF))
+            auroraWave(0.80f, 0.06f, NeonViolet.copy(alpha = 0.55f), NeonTeal.copy(alpha = 0.35f))
+            auroraWave(0.90f, 0.045f, NeonTeal.copy(alpha = 0.30f), NeonViolet.copy(alpha = 0.55f))
+            facetSeams(alpha = 0.08f)
         }
-        GlassWallpaper.Graphite -> {
-            drawRect(Brush.verticalGradient(listOf(if (dark) Color(0xFF121317) else Color(0xFFE1E5EC), if (dark) Color(0xFF050506) else Color(0xFFECEEF2))))
-            ellipseGlow(0.80f, 0.08f, 0.85f, 0.42f, if (dark) Color(0x3D98989D) else Color(0xE6FFFFFF))
+        GlassWallpaper.Live, GlassWallpaper.Lagoon -> {
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color(0xFF04141F),
+                    0.45f to Color(0xFF050A1E),
+                    1f to Color(0xFF120826),
+                ),
+            )
+            // Teal aurora top-start, violet top-end (the two arms of the V).
+            ellipseGlow(0.02f, 0.0f, 0.95f, 0.46f, Color(0x6600E5C7))
+            ellipseGlow(1.0f, 0.04f, 0.90f, 0.46f, Color(0x668B3DFF))
+            ellipseGlow(0.0f, 0.72f, 0.80f, 0.42f, Color(0x4000C9A7))
+            ellipseGlow(1.0f, 0.98f, 0.95f, 0.48f, Color(0x738B3DFF))
+            // Flowing aurora waves low on the page, like the mockup.
+            auroraWave(0.78f, 0.055f, NeonTeal.copy(alpha = 0.75f), NeonViolet.copy(alpha = 0.75f))
+            auroraWave(0.88f, 0.04f, NeonTeal.copy(alpha = 0.38f), NeonViolet.copy(alpha = 0.65f))
+            auroraWave(0.16f, 0.03f, NeonTeal.copy(alpha = 0.22f), NeonViolet.copy(alpha = 0.28f))
+            facetSeams(alpha = 0.09f)
         }
-        GlassWallpaper.Plain -> drawRect(if (dark) Color.Black else Color(0xFFF2F2F7))
     }
+}
+
+/** A glowing sine-like wave across the page, teal on the start side fading to violet. */
+private fun DrawScope.auroraWave(baseY: Float, amp: Float, start: Color, end: Color) {
+    val path = androidx.compose.ui.graphics.Path()
+    val steps = 48
+    for (i in 0..steps) {
+        val t = i / steps.toFloat()
+        val x = size.width * t
+        val y = size.height * (baseY + amp * kotlin.math.sin(t * 4.4f - 0.7f) - amp * 0.55f * t)
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    val brush = Brush.horizontalGradient(0f to start, 1f to end)
+    // Wide faint pass = glow, thin bright pass = the lit crest.
+    drawPath(path, brush, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 14f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+    drawPath(
+        path,
+        Brush.horizontalGradient(0f to start.copy(alpha = start.alpha * 0.35f), 1f to end.copy(alpha = end.alpha * 0.35f)),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 30f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+    )
+    drawPath(path, brush, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+}
+
+/**
+ * Faint diagonal facet seams like the cut-glass lines across the icon's V:
+ * a teal seam rising from the lower start side, a violet one on the end side.
+ */
+private fun DrawScope.facetSeams(alpha: Float) {
+    val teal = NeonTeal.copy(alpha = alpha)
+    val violet = NeonViolet.copy(alpha = alpha)
+    drawLine(
+        Brush.linearGradient(listOf(Color.Transparent, teal, Color.Transparent)),
+        start = Offset(-size.width * 0.05f, size.height * 0.58f),
+        end = Offset(size.width * 0.52f, size.height * 0.06f),
+        strokeWidth = 1.6f,
+    )
+    drawLine(
+        Brush.linearGradient(listOf(Color.Transparent, violet, Color.Transparent)),
+        start = Offset(size.width * 0.48f, size.height * 0.98f),
+        end = Offset(size.width * 1.05f, size.height * 0.42f),
+        strokeWidth = 1.6f,
+    )
 }
 
 private fun DrawScope.ellipseGlow(cx: Float, cy: Float, rx: Float, ry: Float, color: Color) {
@@ -209,85 +296,45 @@ private fun DrawScope.ellipseGlow(cx: Float, cy: Float, rx: Float, ry: Float, co
 
 fun glassColorScheme(c: GlassColors): ColorScheme {
     val white = Color.White
-    return if (c.dark) {
-        darkColorScheme(
-            primary = c.tint,
-            onPrimary = white,
-            primaryContainer = lerp(Color(0xFF1C1C1E), c.tint, 0.32f),
-            onPrimaryContainer = lerp(c.tint, white, 0.55f),
-            inversePrimary = lerp(c.tint, Color.Black, 0.2f),
-            secondary = c.tint,
-            onSecondary = white,
-            secondaryContainer = Color(0xFF2C2C2E),
-            onSecondaryContainer = white,
-            tertiary = c.green,
-            onTertiary = Color.Black,
-            tertiaryContainer = lerp(Color(0xFF1C1C1E), c.green, 0.3f),
-            onTertiaryContainer = lerp(c.green, white, 0.5f),
-            background = Color.Black,
-            onBackground = white,
-            surface = Color.Black,
-            onSurface = white,
-            surfaceVariant = Color(0xFF3A3A3C),
-            onSurfaceVariant = Color(0xFF8D8D93),
-            surfaceTint = c.tint,
-            inverseSurface = Color(0xFFF2F2F7),
-            inverseOnSurface = Color.Black,
-            error = c.red,
-            onError = white,
-            errorContainer = lerp(Color(0xFF1C1C1E), c.red, 0.3f),
-            onErrorContainer = lerp(c.red, white, 0.5f),
-            outline = Color(0xFF545458),
-            outlineVariant = Color(0xFF38383A),
-            scrim = Color.Black,
-            surfaceBright = Color(0xFF2C2C2E),
-            surfaceDim = Color.Black,
-            surfaceContainerLowest = Color.Black,
-            surfaceContainerLow = Color(0xFF1C1C1E),
-            surfaceContainer = Color(0xFF1C1C1E),
-            surfaceContainerHigh = Color(0xFF2C2C2E),
-            surfaceContainerHighest = Color(0xFF3A3A3C),
-        )
-    } else {
-        lightColorScheme(
-            primary = c.tint,
-            onPrimary = white,
-            primaryContainer = lerp(white, c.tint, 0.16f),
-            onPrimaryContainer = lerp(c.tint, Color.Black, 0.45f),
-            inversePrimary = lerp(c.tint, white, 0.35f),
-            secondary = c.tint,
-            onSecondary = white,
-            secondaryContainer = Color(0xFFE5E5EA),
-            onSecondaryContainer = Color.Black,
-            tertiary = c.green,
-            onTertiary = white,
-            tertiaryContainer = lerp(white, c.green, 0.18f),
-            onTertiaryContainer = lerp(c.green, Color.Black, 0.5f),
-            background = Color(0xFFF2F2F7),
-            onBackground = Color.Black,
-            surface = Color(0xFFF2F2F7),
-            onSurface = Color.Black,
-            surfaceVariant = Color(0xFFE5E5EA),
-            onSurfaceVariant = Color(0xFF8A8A8E),
-            surfaceTint = c.tint,
-            inverseSurface = Color(0xFF1C1C1E),
-            inverseOnSurface = white,
-            error = c.red,
-            onError = white,
-            errorContainer = lerp(white, c.red, 0.15f),
-            onErrorContainer = lerp(c.red, Color.Black, 0.45f),
-            outline = Color(0xFFC6C6C8),
-            outlineVariant = Color(0xFFD8D8DC),
-            scrim = Color.Black,
-            surfaceBright = white,
-            surfaceDim = Color(0xFFE5E5EA),
-            surfaceContainerLowest = white,
-            surfaceContainerLow = white,
-            surfaceContainer = white,
-            surfaceContainerHigh = Color(0xFFF9F9FB),
-            surfaceContainerHighest = Color(0xFFE5E5EA),
-        )
-    }
+    val navy = Color(0xFF0A1128)
+    return darkColorScheme(
+        primary = c.tint,
+        onPrimary = Color(0xFF02181A),
+        primaryContainer = lerp(navy, c.neonTeal, 0.30f),
+        onPrimaryContainer = lerp(c.neonTeal, white, 0.55f),
+        inversePrimary = lerp(c.tint, Color.Black, 0.2f),
+        secondary = c.neonViolet,
+        onSecondary = white,
+        secondaryContainer = lerp(navy, c.neonViolet, 0.32f),
+        onSecondaryContainer = lerp(c.neonViolet, white, 0.55f),
+        tertiary = c.neonGreen,
+        onTertiary = Color.Black,
+        tertiaryContainer = lerp(navy, c.neonGreen, 0.28f),
+        onTertiaryContainer = lerp(c.neonGreen, white, 0.5f),
+        background = c.page,
+        onBackground = white,
+        surface = navy,
+        onSurface = white,
+        surfaceVariant = Color(0xFF16224A),
+        onSurfaceVariant = Color(0xFFB9C8E4),
+        surfaceTint = c.tint,
+        inverseSurface = Color(0xFFE8F2FF),
+        inverseOnSurface = Color(0xFF0A1128),
+        error = c.red,
+        onError = white,
+        errorContainer = lerp(navy, c.red, 0.3f),
+        onErrorContainer = lerp(c.red, white, 0.5f),
+        outline = Color(0xFF5A6FA8),
+        outlineVariant = Color(0xFF2A3A66),
+        scrim = Color.Black,
+        surfaceBright = Color(0xFF1B2A52),
+        surfaceDim = c.page,
+        surfaceContainerLowest = Color(0xFF050A1E),
+        surfaceContainerLow = Color(0xFF0A122C),
+        surfaceContainer = navy,
+        surfaceContainerHigh = Color(0xFF101B3E),
+        surfaceContainerHighest = Color(0xFF16224A),
+    )
 }
 
 @Immutable

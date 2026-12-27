@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -192,16 +193,28 @@ fun GlassHome(
                 if (tools.isNotEmpty()) GlassToolGroup(tools)
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                statusTitle,
-                style = GlassType.largeTitle(),
-                color = c.label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(horizontal = 20.dp)
-                    .clickable(remember { MutableInteractionSource() }, null, onClick = onStatusTap),
-            )
+            Row(
+                Modifier.padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                GlassStatusDot(
+                    color = when (phase) {
+                        GlassZPhase.On -> c.neonGreen
+                        GlassZPhase.Busy -> c.orange
+                        else -> c.neonTeal
+                    },
+                    size = 12.dp,
+                )
+                Text(
+                    statusTitle,
+                    style = GlassType.largeTitle(),
+                    color = c.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onStatusTap),
+                )
+            }
             ServerLine(
                 active = active,
                 flag = serverFlagOf(info, active?.country, live && showConnectionInfo).takeIf { showLocation && it.shown },
@@ -258,7 +271,7 @@ fun GlassHome(
                         icon = GlassIcons.Down,
                         bps = if (live) ui.downloadBps else 0L,
                         history = down,
-                        color = c.tint,
+                        color = c.neonTeal,
                         modifier = Modifier.weight(1f),
                     )
                     SpeedModule(
@@ -266,7 +279,7 @@ fun GlassHome(
                         icon = GlassIcons.Up,
                         bps = if (live) ui.uploadBps else 0L,
                         history = up,
-                        color = c.green,
+                        color = c.neonViolet,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -334,9 +347,23 @@ private fun ConnectRectButton(phase: GlassZPhase, onClick: () -> Unit) {
             .padding(horizontal = 16.dp)
             .fillMaxWidth()
             .height(56.dp)
+            .shadow(
+                14.dp, shape, clip = false,
+                ambientColor = c.neonTeal.copy(alpha = 0.45f),
+                spotColor = c.neonViolet.copy(alpha = 0.5f),
+            )
             .clip(shape)
-            .background(if (on) c.red else if (busy) c.tint.copy(alpha = 0.72f) else c.tint)
+            .background(
+                when {
+                    on -> Brush.linearGradient(listOf(c.red.copy(alpha = 0.85f), c.neonViolet.copy(alpha = 0.9f)))
+                    busy -> Brush.linearGradient(listOf(c.neonTeal.copy(alpha = 0.55f), c.neonViolet.copy(alpha = 0.6f)))
+                    else -> Brush.linearGradient(listOf(c.neonTeal.copy(alpha = 0.9f), c.neonViolet.copy(alpha = 0.95f)))
+                },
+            )
             .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.22f), 0.52f to Color.Transparent))
+            .glassFacets(shape, c, intensity = 0.9f)
+            .glassHighlight(shape, Color.White.copy(alpha = 0.55f))
+            .glassRim(shape, c, 1.2.dp)
             .clickable(remember { MutableInteractionSource() }, null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -441,7 +468,7 @@ private fun ConnectionCard(
         ) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(GlassIcons.Shield, contentDescription = null, tint = c.label2, modifier = Modifier.size(13.dp))
+                    Icon(GlassIcons.Shield, contentDescription = null, tint = c.neonTeal, modifier = Modifier.size(13.dp))
                     Text(
                         stringResource(Res.string.glass_connection).uppercase(),
                         style = GlassType.footnote().copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp),
@@ -665,7 +692,10 @@ private fun SpeedModule(
         }
         Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(26.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(26.dp).clip(CircleShape).background(color).glassRim(CircleShape, c, 1.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                 }
                 Text(

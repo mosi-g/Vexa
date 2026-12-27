@@ -50,8 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cluvex.zedsecure.domain.model.BentoDockLabels
 import dev.cluvex.zedsecure.ui.navigation.TopDestination
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -126,7 +124,7 @@ private fun DockItem(
     val label = stringResource(destination.labelRes)
     Row(
         Modifier
-            .tourTarget(TourTargets.nav(destination.name))
+            
             .height(BentoDockHeight - 8.dp)
             .widthIn(min = 50.dp)
             .clip(RoundedCornerShape(24.dp))

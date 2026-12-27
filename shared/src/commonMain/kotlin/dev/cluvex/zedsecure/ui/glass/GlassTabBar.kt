@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -198,6 +199,7 @@ private fun SearchCircle(backdrop: Backdrop?, tilt: State<Float>?, onClick: () -
         onClick = onClick,
         size = GlassTabBarHeight,
         iconSize = 24.dp,
+        tint = Glass.colors.neonViolet.copy(alpha = 0.95f),
         backdrop = backdrop,
         tilt = tilt,
     )
@@ -211,7 +213,7 @@ private fun CurrentTabCircle(current: TopDestination, backdrop: Backdrop?, tilt:
         onClick = onClick,
         size = GlassTabBarHeight,
         iconSize = 26.dp,
-        tint = Glass.colors.tint,
+        tint = Glass.colors.neonTeal,
         backdrop = backdrop,
         tilt = tilt,
     )
@@ -334,7 +336,7 @@ private fun TabPill(
                             shadow = { Shadow(radius = 24.dp, color = c.shadow) },
                             exportedBackdrop = exported,
                             onDrawSurface = { drawRect(surface) },
-                        )
+                        ).glassFacets(shape, c, intensity = 0.8f).glassRim(shape, c, 1.2.dp)
                     } else {
                         Modifier.glassChrome(c, shape)
                     },
@@ -381,16 +383,22 @@ private fun TabPill(
                     .padding(bottom = pad * 2)
                     .graphicsLayer { alpha = platterAlpha }
                     .clip(shape)
-                    .background(c.platter),
+                    .background(
+                        Brush.linearGradient(
+                            listOf(c.neonTeal.copy(alpha = 0.30f), c.platter, c.neonViolet.copy(alpha = 0.34f)),
+                        ),
+                    )
+                    .glassFacets(shape, c, intensity = 0.8f)
+                    .glassRim(shape, c, 1.2.dp),
             )
             Row(Modifier.fillMaxSize().padding(pad)) {
                 tabs.forEachIndexed { index, dest ->
                     val on = dest == current
                     val label = stringResource(dest.labelRes)
                     val color = when {
-                        holding -> if (index == hover) c.tint else c.label
-                        on -> c.tint
-                        else -> c.label
+                        holding -> if (index == hover) c.neonTeal else c.neonViolet.copy(alpha = 0.85f)
+                        on -> c.neonTeal
+                        else -> c.neonViolet.copy(alpha = 0.85f)
                     }
                     TabCell(
                         dest = dest,
@@ -447,7 +455,7 @@ private fun TabPill(
                         .padding(pad),
                 ) {
                     tabs.forEachIndexed { index, dest ->
-                        TabCell(dest = dest, color = if (index == hover) c.tint else c.label)
+                        TabCell(dest = dest, color = if (index == hover) c.neonTeal else c.neonViolet.copy(alpha = 0.85f))
                     }
                 }
             }

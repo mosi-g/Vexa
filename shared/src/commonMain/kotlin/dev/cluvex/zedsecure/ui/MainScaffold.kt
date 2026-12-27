@@ -46,9 +46,6 @@ import dev.cluvex.zedsecure.domain.config.effectiveLocalProxyPort
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.auto_group_all
 import dev.cluvex.zedsecure.shared.resources.auto_title_for
-import dev.cluvex.zedsecure.shared.resources.tour_done
-import dev.cluvex.zedsecure.shared.resources.tour_next
-import dev.cluvex.zedsecure.shared.resources.tour_skip
 import dev.cluvex.zedsecure.domain.model.AppLanguage
 import dev.cluvex.zedsecure.domain.model.AppSettings
 import dev.cluvex.zedsecure.ui.servers.ServersScreen
@@ -80,7 +77,6 @@ fun MainScaffold(
     var setupDone by rememberSaveable {
         mutableStateOf(settings.onboardingVersion >= dev.cluvex.zedsecure.ui.onboarding.ONBOARDING_VERSION)
     }
-    var tourStep by rememberSaveable { mutableStateOf(-1) }
     var replaySetup by rememberSaveable { mutableStateOf(false) }
     var spaceUnlocked by rememberSaveable { mutableStateOf(false) }
 
@@ -111,6 +107,46 @@ fun MainScaffold(
         platform.droppedFiles.collect { if (it.isNotEmpty()) current = TopDestination.Servers }
     }
     val glassSearch = androidx.compose.runtime.remember { dev.cluvex.zedsecure.ui.glass.GlassSearchState() }
+
+    // Home location for the map: check automatically once on every app open
+    // (while no VPN is carrying the traffic, so the answer is the real
+    // location — e.g. Shiraz) and remember it in settings. If a VPN is
+    // already up at open, the saved location is kept and the check runs
+    // when the tunnel next goes idle instead of overwriting home with the
+    // exit location.
+    var originChecked by androidx.compose.runtime.remember { mutableStateOf(false) }
+    val originVpnStatus by dev.cluvex.zedsecure.core.VpnManager.status.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(originVpnStatus.state) {
+        if (originChecked) return@LaunchedEffect
+        val state = originVpnStatus.state
+        if (state.isActive || state.isTransitioning) return@LaunchedEffect
+        if (dev.cluvex.zedsecure.core.VpnManager.deviceVpnActive()) return@LaunchedEffect
+        originChecked = true
+        val info = runCatching {
+            dev.cluvex.zedsecure.data.net.NetworkInfoRepository()
+                .fetchInfo(settings.ipApiUrl.ifBlank { null }, force = true)
+        }.getOrNull() ?: return@LaunchedEffect
+        val code = info.countryCode?.takeIf { it.isNotBlank() }?.uppercase()
+            ?: return@LaunchedEffect
+        if (info.underVpn || info.viaTunnel) {
+            // That was an exit location, not home; keep the saved one and
+            // allow a retry on the next connection-state change.
+            originChecked = false
+            return@LaunchedEffect
+        }
+        val label = listOfNotNull(
+            info.city?.takeIf { it.isNotBlank() },
+            info.country?.takeIf { it.isNotBlank() },
+        ).joinToString(", ")
+        onUpdateSettings {
+            it.copy(
+                verifiedOriginCode = code,
+                verifiedOriginLabel = label.ifBlank {
+                    if (code == it.verifiedOriginCode) it.verifiedOriginLabel else label
+                },
+            )
+        }
+    }
     val glassShrink = settings.glass.shrinkTabBar
     val glassScroll = androidx.compose.runtime.remember(glassShrink) {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
@@ -192,10 +228,6 @@ fun MainScaffold(
 
     BackHandler(enabled = glass && glassSearch.active) { glassSearch.close() }
 
-    BackHandler(enabled = tourStep >= 0) {
-        tourStep = -1
-        current = TopDestination.Home
-    }
 
     if (spaceUnlocked) {
         SpaceScreen(onExit = { spaceUnlocked = false })
@@ -208,15 +240,6 @@ fun MainScaffold(
             onUpdate = onUpdateSettings,
             onLanguage = onLanguage,
             replay = replaySetup || settings.onboardingVersion > 0,
-            onStartTour = {
-                onUpdateSettings {
-                    it.copy(onboardingVersion = dev.cluvex.zedsecure.ui.onboarding.ONBOARDING_VERSION)
-                }
-                setupDone = true
-                replaySetup = false
-                current = TopDestination.Home
-                tourStep = 0
-            },
             onFinish = {
                 onUpdateSettings {
                     it.copy(onboardingVersion = dev.cluvex.zedsecure.ui.onboarding.ONBOARDING_VERSION)
@@ -518,10 +541,6 @@ fun MainScaffold(
                     activeProfile = activeProfile,
                     dnsTunnelActive = activeProfile?.isDnsBasedTunnel == true,
 
-                    onReplayTour = {
-                        current = TopDestination.Home
-                        tourStep = 0
-                    },
                     onReplaySetup = {
                         replaySetup = true
                         setupDone = false
@@ -635,38 +654,6 @@ fun MainScaffold(
         )
     }
 
-    val tourSteps = dev.cluvex.zedsecure.ui.onboarding.rememberTourSteps()
-    if (tourStep in tourSteps.indices) {
-        val step = tourSteps[tourStep]
-
-        val finish = {
-            tourStep = -1
-            current = TopDestination.Home
-        }
-        val advance = { if (tourStep >= tourSteps.lastIndex) finish() else tourStep += 1 }
-        androidx.compose.runtime.LaunchedEffect(tourStep) {
-            current = when (step.destination) {
-                dev.cluvex.zedsecure.ui.onboarding.TourDestination.Home -> TopDestination.Home
-                dev.cluvex.zedsecure.ui.onboarding.TourDestination.Servers -> TopDestination.Servers
-                dev.cluvex.zedsecure.ui.onboarding.TourDestination.Settings -> TopDestination.Settings
-            }
-        }
-        dev.cluvex.zedsecure.ui.onboarding.TourOverlay(
-            step = step,
-            index = tourStep,
-            total = tourSteps.size,
-            nextLabel = if (tourStep == tourSteps.lastIndex) {
-                stringResource(Res.string.tour_done)
-            } else {
-                stringResource(Res.string.tour_next)
-            },
-            skipLabel = stringResource(Res.string.tour_skip),
-            onNext = advance,
-            onSkip = finish,
-
-            onTargetMissing = advance,
-        )
-    }
     }
 }
 

@@ -107,8 +107,6 @@ import dev.cluvex.zedsecure.ui.format.ltrIsolate
 import dev.cluvex.zedsecure.ui.format.formatRate
 import dev.cluvex.zedsecure.ui.home.faultHint
 import dev.cluvex.zedsecure.ui.home.faultTitle
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import org.jetbrains.compose.resources.painterResource
@@ -226,14 +224,14 @@ internal fun BentoHome(
                         showInfo = showConnectionInfo,
                         onClick = onBrowseConfigs,
                         onRefreshInfo = onRefreshInfo,
-                        modifier = Modifier.tourTarget(TourTargets.CONFIG_CARD),
+                        modifier = Modifier,
                     )
 
                     active?.subscription?.let { sub -> BentoSubscriptionStrip(sub, onClick = onBrowseConfigs) }
 
                     if (prefs.homeSpeed) {
                         Row(
-                            Modifier.fillMaxWidth().tourTarget(TourTargets.TRAFFIC),
+                            Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(BentoMetrics.gap()),
                         ) {
                             SpeedTile(
@@ -277,7 +275,7 @@ internal fun BentoHome(
 
                     if (prefs.homeChips && (onOpenSpeedTest != null || onOpenMap != null)) {
                         FlowRow(
-                            Modifier.fillMaxWidth().tourTarget(TourTargets.HOME_TOOLS),
+                            Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -349,7 +347,7 @@ internal fun BentoHome(
                     .widthIn(max = 640.dp)
                     .align(Alignment.CenterHorizontally)
                     .padding(start = BentoMetrics.gutter, end = BentoMetrics.gutter, top = 6.dp, bottom = 14.dp)
-                    .tourTarget(TourTargets.CORE),
+                    ,
             )
         }
     }

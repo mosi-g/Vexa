@@ -127,8 +127,6 @@ import dev.cluvex.zedsecure.data.net.NetworkInfoRepository
 import dev.cluvex.zedsecure.domain.model.ConnectButtonStyle
 import dev.cluvex.zedsecure.domain.model.ConnectionState
 import dev.cluvex.zedsecure.domain.model.AppDesign
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import dev.cluvex.zedsecure.ui.components.MorphingBlob
 import dev.cluvex.zedsecure.ui.components.NoteText
 import dev.cluvex.zedsecure.ui.components.OrganicSurface
@@ -474,7 +472,7 @@ fun HomeScreen(
                 if (personalization.showTrafficTiles && personalization.trafficTilesAboveHero) {
                     Spacer(Modifier.height(10.dp))
 
-                    Box(Modifier.tourTarget(TourTargets.TRAFFIC)) {
+                    Box(Modifier) {
                       TrafficPanel(
                         live = live,
                         downloadBps = ui.downloadBps,
@@ -601,7 +599,7 @@ fun HomeScreen(
                 }
 
                 if (personalization.showTrafficTiles && !personalization.trafficTilesAboveHero) {
-                    Box(Modifier.tourTarget(TourTargets.TRAFFIC)) {
+                    Box(Modifier) {
                       TrafficPanel(
                         live = live,
                         downloadBps = ui.downloadBps,
@@ -616,7 +614,7 @@ fun HomeScreen(
                 }
               }
                 ActiveConfigCard(
-                    modifier = Modifier.tourTarget(TourTargets.CONFIG_CARD),
+                    modifier = Modifier,
                     name = activeConfigName,
                     detail = activeConfigDetail,
                     locked = activeLocked,
@@ -811,7 +809,7 @@ private fun Hero(
         brush = brush,
         modifier = Modifier
             .size(size)
-            .tourTarget(TourTargets.CORE)
+            
             .then(
                 if (budget == MotionBudget.Full) {
                     Modifier.scale(if (state.isActive) breathe else 1f)

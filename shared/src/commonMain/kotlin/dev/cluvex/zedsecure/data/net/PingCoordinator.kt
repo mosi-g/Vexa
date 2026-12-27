@@ -62,15 +62,21 @@ object PingCoordinator {
                 // outbounds, and Auto, which has no single endpoint).
                 val lantern = profiles.filter { it.isLantern }
                 val rakhsh = profiles.filter { it.isRakhsh }
-                val rest = profiles.filterNot { it.isLantern || it.isRakhsh }
+                // Firefox edges are managed tunnels, so measureAll
+                // filters them out too; probe them here: TCP to the
+                // Fastly edge in TCP mode, real delay through a
+                // short-lived CONNECT bridge in real-delay mode.
+                val firefox = profiles.filter { it.isFirefox }
+                val rest = profiles.filterNot { it.isLantern || it.isRakhsh || it.isFirefox }
                 var lanternDone = 0
                 var rakhshDone = 0
+                var firefoxDone = 0
                 var restDone = 0
                 val progressLock = Mutex()
                 fun report() {
                     if (mine == generation) {
                         _progress.value = Progress(
-                            lanternDone + rakhshDone + restDone, profiles.size, useRealDelay,
+                            lanternDone + rakhshDone + firefoxDone + restDone, profiles.size, useRealDelay,
                         )
                     }
                 }
@@ -87,6 +93,14 @@ object PingCoordinator {
                         measureRakhsh(rakhsh, useRealDelay, delayUrl, onResult) {
                             progressLock.withLock {
                                 rakhshDone++
+                                report()
+                            }
+                        }
+                    }
+                    val firefoxJob = async {
+                        measureFirefox(firefox, useRealDelay, delayUrl, onResult) {
+                            progressLock.withLock {
+                                firefoxDone++
                                 report()
                             }
                         }
@@ -109,6 +123,7 @@ object PingCoordinator {
                     }
                     lanternJob.await()
                     rakhshJob.await()
+                    firefoxJob.await()
                     restJob.await()
                     // measureAll silently skips other managed tunnels;
                     // they are done (untested) once it returns.
@@ -179,6 +194,84 @@ object PingCoordinator {
                     onDone()
                 }
             }.awaitAll()
+        }
+    }
+
+    /** Firefox edges: TCP mode connects straight to the edge
+     * (hostname:2499); real-delay mode goes through the platform
+     * CONNECT-bridge probe, one shared ProxyPass for the batch. */
+    private suspend fun measureFirefox(
+        profiles: List<VpnProfile>,
+        useRealDelay: Boolean,
+        delayUrl: String,
+        onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
+        onDone: suspend () -> Unit,
+    ) {
+        if (profiles.isEmpty()) return
+        if (!useRealDelay) {
+            val permits = Semaphore(16)
+            coroutineScope {
+                profiles.map { profile ->
+                    async(Dispatchers.IO) {
+                        val host = profile.firefoxSettings()?.hostname
+                            ?.takeIf { it.isNotBlank() } ?: profile.address
+                        val port = profile.port.takeIf { it in 1..65535 } ?: 2499
+                        val tcp = if (host.isBlank()) -1L else permits.withPermit {
+                            PingService.tcpPing(host, port, timeoutMs = 3_000)
+                        }
+                        onResult(
+                            profile.id,
+                            if (tcp > 0) tcp.toInt() else PingService.FAILED_PING,
+                            profile.countryCode,
+                        )
+                        onDone()
+                    }
+                }.awaitAll()
+            }
+            return
+        }
+        val probe = PingService.firefoxProbeBatch
+        if (probe == null) {
+            profiles.forEach {
+                onResult(it.id, PingService.FAILED_PING, it.countryCode)
+                onDone()
+            }
+            return
+        }
+        // Results arrive through a channel and are reported in
+        // order on this coroutine; unreported profiles fail.
+        val results = kotlinx.coroutines.channels.Channel<Pair<String, Int>>(
+            kotlinx.coroutines.channels.Channel.UNLIMITED,
+        )
+        val reported = mutableSetOf<String>()
+        coroutineScope {
+            val probing = async(Dispatchers.IO) {
+                try {
+                    probe(profiles, delayUrl) { id, ms -> results.trySend(id to ms) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // unreported profiles fail below
+                } finally {
+                    results.close()
+                }
+            }
+            for ((id, ms) in results) {
+                if (reported.add(id)) {
+                    val profile = profiles.firstOrNull { it.id == id }
+                    onResult(
+                        id,
+                        if (ms > 0) ms else PingService.FAILED_PING,
+                        profile?.countryCode,
+                    )
+                    onDone()
+                }
+            }
+            probing.await()
+        }
+        profiles.filter { it.id !in reported }.forEach {
+            onResult(it.id, PingService.FAILED_PING, it.countryCode)
+            onDone()
         }
     }
 

@@ -14,6 +14,7 @@ import dev.cluvex.zedsecure.platform.AndroidKeyValueStore
 import dev.cluvex.zedsecure.platform.AppInfo
 import dev.cluvex.zedsecure.platform.DeviceIdentity
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
@@ -188,6 +189,86 @@ class AppContainer(context: Context) {
                             }
                             runCatching { file.delete() }
                         }
+                    }
+                }
+            }
+        }
+
+        // Firefox real-delay ping: one Guardian ProxyPass for the
+        // whole batch, then each edge gets a short-lived CONNECT
+        // bridge on a free loopback port and the delay URL is
+        // measured through it (best of two, like every engine).
+        // Edges run a few at a time so 34 servers do not serialize
+        // behind one bridge, and never on the live tunnel's port.
+        dev.cluvex.zedsecure.data.net.PingService.firefoxProbeBatch = { profiles, url, report ->
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val bySub = profiles.groupBy { it.subscriptionId }
+                for ((subId, batch) in bySub) {
+                    val auth = configRepository.storedFirefoxAuth(subId.ifBlank { null })
+                    if (auth == null) {
+                        batch.forEach { report(it.id, -1) }
+                        continue
+                    }
+                    val pass = try {
+                        val (updated, token) =
+                            dev.cluvex.zedsecure.domain.config.FirefoxApi().passFor(auth)
+                        configRepository.saveFirefoxAuth(subId.ifBlank { null }, updated)
+                        token
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (pass == null) {
+                        batch.forEach { report(it.id, -1) }
+                        continue
+                    }
+                    val permits = kotlinx.coroutines.sync.Semaphore(4)
+                    kotlinx.coroutines.coroutineScope<Unit> {
+                        batch.map { profile ->
+                            async(Dispatchers.IO) {
+                                permits.acquire()
+                                try {
+                                    val settings = profile.firefoxSettings()
+                                    if (settings == null || !settings.isValid) {
+                                        report(profile.id, -1)
+                                    } else {
+                                        val port = dev.cluvex.zedsecure.core.LocalPortPicker.pick(
+                                            dev.cluvex.zedsecure.domain.config.LocalPorts.FIREFOX + 10,
+                                        )
+                                        val controller = dev.cluvex.zedsecure.core.FirefoxController(
+                                            appContext,
+                                            settings,
+                                            auth,
+                                            protect = { true },
+                                            onAuthUpdated = {
+                                                configRepository.saveFirefoxAuth(
+                                                    subId.ifBlank { null }, it,
+                                                )
+                                            },
+                                            sharedPass = pass,
+                                        )
+                                        try {
+                                            val ms = if (controller.start(port)) {
+                                                dev.cluvex.zedsecure.data.net.PingService
+                                                    .socksHttpDelay(url, port)
+                                            } else {
+                                                -1L
+                                            }
+                                            report(profile.id, if (ms > 0) ms.toInt() else -1)
+                                        } finally {
+                                            runCatching { controller.stop() }
+                                        }
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    report(profile.id, -1)
+                                } finally {
+                                    permits.release()
+                                }
+                            }
+                        }.forEach { it.await() }
                     }
                 }
             }

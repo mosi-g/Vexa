@@ -48,7 +48,9 @@ import dev.cluvex.zedsecure.ui.glass.GlassShapes
 import dev.cluvex.zedsecure.ui.glass.GlassSpinner
 import dev.cluvex.zedsecure.ui.glass.GlassType
 import dev.cluvex.zedsecure.ui.glass.IosColors
+import dev.cluvex.zedsecure.ui.glass.glassFacets
 import dev.cluvex.zedsecure.ui.glass.glassHighlight
+import dev.cluvex.zedsecure.ui.glass.glassRim
 import dev.cluvex.zedsecure.ui.glass.glassModule
 import dev.cluvex.zedsecure.ui.glass.glassPress
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
@@ -163,9 +165,9 @@ internal fun GlassRouteMap(
             countries = countries,
             origin = origin,
             exit = exit,
-            accent = c.tint,
-            originColor = c.label,
-            landColor = c.label.copy(alpha = if (c.dark) 0.85f else 0.7f),
+            accent = c.neonTeal,
+            originColor = c.neonViolet,
+            landColor = c.neonTeal.copy(alpha = 0.55f),
             reduceMotion = reduceMotion,
             labels = labels,
             modifier = Modifier.fillMaxSize(),
@@ -180,10 +182,6 @@ internal fun GlassRouteMap(
                 color = c.label2,
                 modifier = Modifier.weight(1f),
             )
-            val ping = info.pingMs
-            if (connected && ping != null) {
-                MapChip(ltrIsolate("%d ms".fmtLatin(ping)), dot = c.pingColor(ping))
-            }
         }
         if (info.loading) {
             GlassSpinner(c.tint, Modifier.align(Alignment.Center))
@@ -195,8 +193,8 @@ internal fun GlassRouteMap(
         ) {
             if (originLabel.isNotBlank()) MapChip(originLabel.substringBefore(','), dot = null)
             if (exitLabel.isNotBlank()) {
-                Icon(GlassIcons.ChevronRight, contentDescription = null, tint = c.tint, modifier = Modifier.size(14.dp))
-                MapChip(exitLabel.substringBefore(','), dot = c.tint)
+                Icon(GlassIcons.ChevronRight, contentDescription = null, tint = c.neonViolet, modifier = Modifier.size(14.dp))
+                MapChip(exitLabel.substringBefore(','), dot = c.neonTeal)
             }
         }
     }
@@ -210,6 +208,7 @@ private fun MapChip(text: String, dot: Color?) {
             .height(30.dp)
             .clip(GlassShapes.capsule)
             .background(c.sheet)
+            .glassRim(GlassShapes.capsule, c, 1.dp)
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -241,11 +240,13 @@ private fun RefreshButton(onRefresh: () -> Unit) {
             .glassPress(source)
             .fillMaxWidth()
             .height(54.dp)
-            .shadow(12.dp, shape, clip = false, ambientColor = c.tint.copy(alpha = 0.5f), spotColor = c.tint.copy(alpha = 0.5f))
+            .shadow(12.dp, shape, clip = false, ambientColor = c.neonTeal.copy(alpha = 0.45f), spotColor = c.neonViolet.copy(alpha = 0.5f))
             .clip(shape)
-            .background(c.tint)
+            .background(Brush.linearGradient(listOf(c.neonTeal.copy(alpha = 0.9f), c.neonViolet.copy(alpha = 0.95f))))
             .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.24f), 0.52f to Color.Transparent))
+            .glassFacets(shape, c, intensity = 0.9f)
             .glassHighlight(shape, Color.White.copy(alpha = 0.55f))
+            .glassRim(shape, c, 1.2.dp)
             .clickable(source, null, role = Role.Button, onClick = onRefresh),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

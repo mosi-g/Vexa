@@ -177,11 +177,11 @@ private fun LookChoice(label: String, selected: Boolean, darkPreview: Boolean, o
                 .choiceRing(selected, c, shape)
                 .padding(if (selected) 2.dp else 0.5.dp)
                 .clip(shape)
-                .background(if (darkPreview) Color.Black else Color(0xFFF2F2F7)),
+                .background(if (darkPreview) Color(0xFF050A1E) else Color(0xFFF2F2F7)),
         ) {
-            val bar = if (darkPreview) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.75f)
-            val card = if (darkPreview) Color(0xFF1C1C1E) else Color.White
-            val glass = if (darkPreview) Color(0xCC505054) else Color(0xE6FFFFFF)
+            val bar = if (darkPreview) Color(0xFF00E5C7) else Color.Black.copy(alpha = 0.75f)
+            val card = if (darkPreview) Color(0xFF0D1738) else Color.White
+            val glass = if (darkPreview) Color(0xCC16224A) else Color(0xE6FFFFFF)
             Bit(0.12f, 0.12f, 0.46f, 0.05f, bar, 3.dp)
             Bit(0.09f, 0.26f, 0.82f, 0.24f, card, 8.dp)
             Bit(0.09f, 0.55f, 0.82f, 0.16f, card, 8.dp)

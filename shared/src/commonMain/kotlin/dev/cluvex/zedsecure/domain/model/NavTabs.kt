@@ -5,7 +5,7 @@ enum class NavTab { Home, Servers, Subscriptions, SpeedTest, Map, Logs, Routing,
 object NavTabs {
     const val MAX = 5
 
-    val DEFAULT: List<NavTab> = listOf(NavTab.Home, NavTab.Servers, NavTab.Settings)
+    val DEFAULT: List<NavTab> = listOf(NavTab.Home, NavTab.Servers, NavTab.Subscriptions, NavTab.Settings)
 
     val FIXED: Set<NavTab> = setOf(NavTab.Home, NavTab.Settings)
 

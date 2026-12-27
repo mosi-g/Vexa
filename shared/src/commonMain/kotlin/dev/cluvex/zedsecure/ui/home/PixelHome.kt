@@ -123,8 +123,6 @@ import dev.cluvex.zedsecure.ui.format.formatBytes
 import dev.cluvex.zedsecure.ui.format.formatElapsed
 import dev.cluvex.zedsecure.ui.format.formatRate
 import dev.cluvex.zedsecure.ui.format.ltrIsolate
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import dev.cluvex.zedsecure.ui.theme.LocalMotionBudget
 import dev.cluvex.zedsecure.ui.theme.MotionBudget
 import org.jetbrains.compose.resources.DrawableResource
@@ -299,7 +297,7 @@ internal fun PixelHome(
                         detail = activeConfigDetail,
                         locked = activeLocked,
                         onClick = onBrowseConfigs,
-                        modifier = Modifier.tourTarget(TourTargets.CONFIG_CARD),
+                        modifier = Modifier,
                     )
                     PixelStats(
                         live = live,
@@ -307,7 +305,7 @@ internal fun PixelHome(
                         uploadBps = ui.uploadBps,
                         totalDownload = ui.totalDownload,
                         totalUpload = ui.totalUpload,
-                        modifier = Modifier.tourTarget(TourTargets.TRAFFIC),
+                        modifier = Modifier,
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -503,7 +501,7 @@ private fun PixelDoor(
     Box(
         Modifier
             .size(doorSize)
-            .tourTarget(TourTargets.CORE)
+            
             .graphicsLayer {
                 scaleX = squash
                 scaleY = squash

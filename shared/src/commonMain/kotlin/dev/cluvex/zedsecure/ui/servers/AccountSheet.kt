@@ -2,7 +2,10 @@
 
 package dev.cluvex.zedsecure.ui.servers
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -14,7 +17,11 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import dev.cluvex.zedsecure.ui.glass.glassRim
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
@@ -48,12 +55,44 @@ internal fun AccountSheet(
         }
         return
     }
+    val glass = dev.cluvex.zedsecure.ui.glass.Glass.active
+    val gc = dev.cluvex.zedsecure.ui.glass.Glass.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
             SheetValue.Hidden,
             setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
+        shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp),
+        containerColor = if (glass) gc.sheet else MaterialTheme.colorScheme.surfaceContainerLow,
+        scrimColor = if (glass) gc.dim else MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f),
+        modifier = if (glass) {
+            Modifier.glassRim(
+                RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), gc, 1.2.dp,
+            )
+        } else {
+            Modifier
+        },
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .size(width = 36.dp, height = 5.dp)
+                    .clip(dev.cluvex.zedsecure.ui.glass.GlassShapes.capsule)
+                    .background(
+                        if (glass) {
+                            Brush.horizontalGradient(listOf(gc.neonTeal, gc.neonViolet))
+                        } else {
+                            Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                ),
+                            )
+                        },
+                    ),
+            )
+        },
     ) {
         Column(
             modifier = Modifier
@@ -67,6 +106,7 @@ internal fun AccountSheet(
                 stringResource(title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
+                color = if (glass) gc.label else MaterialTheme.colorScheme.onSurface,
             )
             content()
         }

@@ -45,6 +45,16 @@ object PingService {
     @kotlin.concurrent.Volatile
     var rakhshProbe: (suspend (VpnProfile, String) -> Long)? = null
 
+    /** Real-delay probe for Firefox edge profiles, installed per
+     * platform: one Guardian ProxyPass is fetched for the whole
+     * batch, then each edge gets a short-lived CONNECT bridge and
+     * the delay URL is measured through it. Reports (id, ms) per
+     * profile as results land; ms <= 0 means failed. Null = no
+     * Firefox engine on this platform. */
+    @kotlin.concurrent.Volatile
+    var firefoxProbeBatch:
+        (suspend (List<VpnProfile>, String, (String, Int) -> Unit) -> Unit)? = null
+
     @kotlin.concurrent.Volatile
     var probeOptions: () -> dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions =
         { dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions() }

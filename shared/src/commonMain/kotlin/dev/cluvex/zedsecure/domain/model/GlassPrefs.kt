@@ -18,10 +18,10 @@ enum class GlassConnect { Z, Button, Switch, Slider }
 data class GlassPrefs(
     val material: GlassMaterial = GlassMaterial.Clear,
     val wallpaper: GlassWallpaper = GlassWallpaper.Live,
-    val tint: GlassTint = GlassTint.Blue,
+    val tint: GlassTint = GlassTint.Teal,
     val connect: GlassConnect = GlassConnect.Z,
     val glassLists: Boolean = true,
-    val shrinkTabBar: Boolean = true,
+    val shrinkTabBar: Boolean = false,
     val motionHighlights: Boolean = false,
     val reduceTransparency: Boolean = false,
     val homeSpeed: Boolean = true,

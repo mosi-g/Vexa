@@ -311,14 +311,17 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.Dark -> true
             }
             val langTag = settings.language.tag ?: resources.configuration.locales[0].language
-            val noirBars = settings.appDesign == dev.cluvex.zedsecure.domain.model.AppDesign.Noir
+            val glassBars = settings.appDesign == dev.cluvex.zedsecure.domain.model.AppDesign.Glass
+            val noirBars = settings.appDesign == dev.cluvex.zedsecure.domain.model.AppDesign.Noir || glassBars
             val systemDark = isSystemInDarkTheme()
             var noirBarsApplied by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-            androidx.compose.runtime.LaunchedEffect(noirBars, systemDark, dark) {
+            androidx.compose.runtime.LaunchedEffect(noirBars, glassBars, systemDark, dark) {
                 if (noirBars || noirBarsApplied) {
                     val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
                     // Noir follows the explicit Light/Dark choice, not just the system.
-                    val lightBars = if (noirBars) !dark else !systemDark
+                    // Glass (Vexa Liquid Glass) is always dark neon, so its bars
+                    // always take light icons.
+                    val lightBars = if (glassBars) false else if (noirBars) !dark else !systemDark
                     bars.isAppearanceLightStatusBars = lightBars
                     bars.isAppearanceLightNavigationBars = lightBars
                     noirBarsApplied = noirBars

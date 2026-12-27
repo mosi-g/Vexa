@@ -40,8 +40,6 @@ import dev.cluvex.zedsecure.platform.AppInfo
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.glass.GlassZMark
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTargetInPage
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import dev.cluvex.zedsecure.ui.settings.SettingsArt
@@ -63,7 +61,6 @@ private class NoirSettingsEntry(
 
 private class NoirSettingsSection(
     val title: String,
-    val tour: String,
     val entries: List<NoirSettingsEntry>,
 )
 
@@ -75,7 +72,6 @@ internal fun NoirSettingsRoot(
     onOpen: (SettingsPage) -> Unit,
     onAbout: () -> Unit,
     onCustomize: () -> Unit,
-    onReplayTour: (() -> Unit)?,
     onReplaySetup: (() -> Unit)?,
     hasAi: Boolean,
 ) {
@@ -110,7 +106,6 @@ internal fun NoirSettingsRoot(
     val sections = listOf(
         NoirSettingsSection(
             title = stringResource(Res.string.settings_group_personal),
-            tour = TourTargets.SETTINGS_LOOK,
             entries = buildList {
                 add(
                     NoirSettingsEntry(
@@ -155,16 +150,6 @@ internal fun NoirSettingsRoot(
                         ) { onOpen(SettingsPage.Ai) },
                     )
                 }
-                if (onReplayTour != null) {
-                    add(
-                        NoirSettingsEntry(
-                            stringResource(Res.string.tour_replay_title),
-                            null,
-                            SettingsArts.Tour,
-                            listOf(stringResource(Res.string.tour_replay_subtitle)),
-                        ) { onReplayTour() },
-                    )
-                }
                 if (onReplaySetup != null) {
                     add(
                         NoirSettingsEntry(
@@ -179,7 +164,6 @@ internal fun NoirSettingsRoot(
         ),
         NoirSettingsSection(
             title = stringResource(Res.string.routing_title),
-            tour = TourTargets.SETTINGS_ROUTING,
             entries = listOf(
                 NoirSettingsEntry(
                     stringResource(Res.string.routing_title),
@@ -203,7 +187,6 @@ internal fun NoirSettingsRoot(
         ),
         NoirSettingsSection(
             title = stringResource(Res.string.title_tunnels_settings),
-            tour = TourTargets.SETTINGS_TUNNELS,
             entries = listOf(
                 NoirSettingsEntry(
                     stringResource(Res.string.title_dns_protocols),
@@ -227,7 +210,6 @@ internal fun NoirSettingsRoot(
         ),
         NoirSettingsSection(
             title = stringResource(Res.string.title_core_settings),
-            tour = TourTargets.SETTINGS_CORE,
             entries = listOf(
                 NoirSettingsEntry(
                     stringResource(Res.string.title_vpn_settings),
@@ -275,7 +257,6 @@ internal fun NoirSettingsRoot(
         ),
         NoirSettingsSection(
             title = stringResource(Res.string.settings_group_tools),
-            tour = TourTargets.SETTINGS_TOOLS,
             entries = buildList {
                 add(
                     NoirSettingsEntry(
@@ -305,7 +286,6 @@ internal fun NoirSettingsRoot(
         ),
         NoirSettingsSection(
             title = stringResource(Res.string.settings_about),
-            tour = TourTargets.SETTINGS_ABOUT,
             entries = listOf(
                 NoirSettingsEntry(
                     stringResource(Res.string.update_check_title),
@@ -390,7 +370,7 @@ internal fun NoirSettingsRoot(
             }
             NoirSettingsGroup(
                 title = null,
-                modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_SUPPORT).noirSettingsRise(2),
+                modifier = Modifier.noirSettingsRise(2),
             ) {
                 NoirSettingsBannerRow(
                     stringResource(Res.string.support_title),
@@ -399,7 +379,7 @@ internal fun NoirSettingsRoot(
                 ) { onOpen(SettingsPage.Support) }
             }
             sections.forEachIndexed { i, section ->
-                val rise = Modifier.tourTargetInPage(section.tour).noirSettingsRise(i + 3)
+                val rise = Modifier.noirSettingsRise(i + 3)
                 NoirSettingsGroup(section.title, modifier = rise, lineStart = 68.dp) {
                     section.entries.forEach { NoirSettingsEntryRow(it) }
                 }

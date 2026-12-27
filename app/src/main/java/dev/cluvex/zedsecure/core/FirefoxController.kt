@@ -64,6 +64,10 @@ class FirefoxController(
     initialAuth: FirefoxStoredAuth,
     private val protect: (Socket) -> Boolean,
     private val onAuthUpdated: (FirefoxStoredAuth) -> Unit,
+    // A ProxyPass fetched by the caller (ping batch: one pass for
+    // every edge instead of one Guardian call per server). When set,
+    // start() skips the initial fetch; renewal still runs.
+    private val sharedPass: String? = null,
 ) {
     private val appContext = context.applicationContext
     private val api = FirefoxApi()
@@ -100,7 +104,7 @@ class FirefoxController(
      */
     suspend fun start(socksPort: Int): Boolean {
         return try {
-            renewPass()
+            if (sharedPass != null) proxyPass = sharedPass else renewPass()
             val socket = ServerSocket()
             socket.reuseAddress = true
             socket.bind(InetSocketAddress("127.0.0.1", socksPort))

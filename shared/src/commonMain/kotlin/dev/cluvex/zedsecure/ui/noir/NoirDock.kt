@@ -89,8 +89,6 @@ import dev.cluvex.zedsecure.ui.glass.glassTabIcon
 import dev.cluvex.zedsecure.ui.home.profileCountryFromName
 import dev.cluvex.zedsecure.ui.home.serverFlagOf
 import dev.cluvex.zedsecure.ui.navigation.TopDestination
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -519,7 +517,7 @@ private fun DockItem(
     Column(
         modifier
             .fillMaxHeight()
-            .tourTarget(TourTargets.nav(dest.name))
+            
             .noirPress(interaction, 0.88f)
             .clip(NoirShapes.pill)
             .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)

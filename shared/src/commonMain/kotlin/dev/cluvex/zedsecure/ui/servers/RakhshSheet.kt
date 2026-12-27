@@ -190,4 +190,4 @@ private fun RakhshPanel(
 }
 
 private const val RAKHSH_SERVER_GUIDE_URL =
-    "https://github.com/mosi-g/ZedSecurePlus/blob/main/docs/rakhsh-server.md"
+    "https://github.com/mosi-g/Vexa/blob/main/docs/rakhsh-server.md"

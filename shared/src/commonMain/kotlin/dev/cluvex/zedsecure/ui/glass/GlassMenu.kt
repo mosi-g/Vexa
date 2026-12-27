@@ -75,7 +75,7 @@ fun ZedMenuItem(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (glassIcon != null) {
-                Icon(glassIcon, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
+                Icon(glassIcon, contentDescription = null, tint = if (destructive) c.red else c.neonViolet.copy(alpha = 0.9f), modifier = Modifier.size(19.dp))
             } else {
                 Spacer(Modifier.size(19.dp))
             }
@@ -129,13 +129,16 @@ fun GlassSheet(
         shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp),
         containerColor = c.sheet,
         scrimColor = c.dim,
+        modifier = Modifier.glassRim(RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), c, 1.2.dp),
         dragHandle = {
             Box(
                 Modifier
                     .padding(top = 8.dp, bottom = 4.dp)
                     .size(width = 36.dp, height = 5.dp)
                     .clip(GlassShapes.capsule)
-                    .background(c.label3),
+                    .background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(c.neonTeal, c.neonViolet)),
+                    ),
             )
         },
     ) {

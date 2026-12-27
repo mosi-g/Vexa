@@ -23,7 +23,7 @@
 
 ```bash
 curl -fsSL -o rakhsh-server-install.sh \
-  https://raw.githubusercontent.com/mosi-g/ZedSecurePlus/main/docs/rakhsh-server-install.sh
+  https://raw.githubusercontent.com/mosi-g/Vexa/main/docs/rakhsh-server-install.sh
 bash rakhsh-server-install.sh
 ```
 

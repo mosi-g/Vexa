@@ -110,8 +110,6 @@ import dev.cluvex.zedsecure.ui.home.ServerFlag
 import dev.cluvex.zedsecure.ui.home.faultHint
 import dev.cluvex.zedsecure.ui.home.faultTitle
 import dev.cluvex.zedsecure.ui.home.serverFlagOf
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTargetInPage
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import kotlinx.coroutines.launch
@@ -433,7 +431,7 @@ internal fun NoirHome(
                         active = active,
                         flag = serverFlagOf(info, active?.country, showInfo).takeIf { showLocation && it.shown },
                         onClick = onBrowseConfigs,
-                        modifier = Modifier.rise(3).tourTargetInPage(TourTargets.CONFIG_CARD),
+                        modifier = Modifier.rise(3),
                     )
                     Spacer(Modifier.height(16.dp))
                     NoirConnectControl(
@@ -441,7 +439,7 @@ internal fun NoirHome(
                         elapsedSeconds = ui.elapsedSeconds,
                         onToggle = onToggleConnection,
                         animate = animate,
-                        modifier = Modifier.rise(4).tourTargetInPage(TourTargets.CORE),
+                        modifier = Modifier.rise(4),
                     )
                     if (localProxyAddress != null && live) {
                         Spacer(Modifier.height(12.dp))
@@ -476,7 +474,7 @@ internal fun NoirHome(
                                         live = live,
                                         down = down,
                                         up = up,
-                                        modifier = Modifier.rise(order).tourTargetInPage(TourTargets.TRAFFIC),
+                                        modifier = Modifier.rise(order),
                                     )
                                 }
                                 NoirBlock.Quick -> {

@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -105,13 +107,106 @@ object GlassShapes {
     }
 }
 
+/**
+ * Glowing gradient rim like the edge of the glass V in the app icon:
+ * bright emerald-teal at the top-start corner, violet at the bottom-end.
+ */
 fun glassRimBrush(c: GlassColors): Brush = Brush.linearGradient(
     0f to c.rimHi,
-    0.28f to c.rimMid,
-    0.48f to Color.Transparent,
-    0.64f to Color.Transparent,
+    0.30f to c.rimMid,
+    0.52f to c.neonViolet.copy(alpha = 0.38f),
+    0.78f to c.rimLo.copy(alpha = 0.75f),
     1f to c.rimLo,
 )
+
+/** Translucent dark glass fill: teal sheen top-start, violet depth bottom-end. */
+fun glassFillBrush(base: Color, c: GlassColors): Brush = Brush.linearGradient(
+    0f to lerp(base, c.neonTeal.copy(alpha = base.alpha), 0.20f),
+    0.48f to base,
+    1f to lerp(base, c.neonViolet.copy(alpha = base.alpha), 0.26f),
+)
+
+/**
+ * Cut-glass facets from the Vexa icon, drawn inside a card/button/nav surface:
+ * a diagonal gloss streak across the top facet, two bright diagonal seam
+ * lines (teal rising on the start side, violet on the end side, like the
+ * seams across the icon's arms) and a soft vertex glow along the bottom edge.
+ * Purely decorative and behind the content; [intensity] scales the alphas
+ * down for small chrome such as pills and the tab bar.
+ */
+fun Modifier.glassFacets(shape: Shape, c: GlassColors, intensity: Float = 1f): Modifier = drawWithCache {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val clip = Path().apply { addOutline(outline) }
+    val w = size.width
+    val h = size.height
+    onDrawBehind {
+        if (w <= 0f || h <= 0f) return@onDrawBehind
+        clipPath(clip) {
+            // Diagonal gloss streak: the lit top facet of the glass.
+            val streak = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(w * 0.66f, 0f)
+                lineTo(w * 0.16f, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(
+                streak,
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.13f * intensity),
+                    0.55f to c.neonTeal.copy(alpha = 0.07f * intensity),
+                    1f to Color.Transparent,
+                    start = Offset(0f, 0f),
+                    end = Offset(w * 0.66f, h),
+                ),
+            )
+            // Facet seams: glow pass + bright core, teal then violet.
+            fun seam(x0: Float, y0: Float, x1: Float, y1: Float, color: Color) {
+                val brush = Brush.linearGradient(
+                    listOf(Color.Transparent, color, Color.Transparent),
+                    start = Offset(x0, y0),
+                    end = Offset(x1, y1),
+                )
+                drawLine(brush, Offset(x0, y0), Offset(x1, y1), strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round, alpha = 0.16f * intensity)
+                drawLine(brush, Offset(x0, y0), Offset(x1, y1), strokeWidth = 1.1.dp.toPx(), cap = StrokeCap.Round, alpha = 0.55f * intensity)
+            }
+            seam(-w * 0.04f, h * 0.78f, w * 0.60f, -h * 0.04f, c.neonTeal)
+            seam(w * 0.40f, h * 1.04f, w * 1.04f, h * 0.22f, c.neonViolet)
+            // Vertex glow where the two arms of the V would meet.
+            drawCircle(
+                Brush.radialGradient(
+                    0f to c.neonTeal.copy(alpha = 0.16f * intensity),
+                    1f to Color.Transparent,
+                    center = Offset(w * 0.5f, h),
+                    radius = w * 0.42f,
+                ),
+                radius = w * 0.42f,
+                center = Offset(w * 0.5f, h),
+            )
+        }
+    }
+}
+
+/** Glowing status dot from the mockup: bright core inside a soft halo. */
+@Composable
+fun GlassStatusDot(color: Color, modifier: Modifier = Modifier, size: Dp = 10.dp) {
+    Box(modifier.size(20.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size * 2f).clip(CircleShape).background(color.copy(alpha = 0.22f)))
+        Box(Modifier.size(size * 1.45f).clip(CircleShape).background(color.copy(alpha = 0.38f)))
+        Box(
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        0f to lerp(color, Color.White, 0.55f),
+                        0.55f to color,
+                        1f to lerp(color, Color.Black, 0.15f),
+                    ),
+                ),
+        )
+    }
+}
 
 fun Modifier.glassRim(shape: Shape, c: GlassColors, width: Dp = 1.dp): Modifier =
     border(width, glassRimBrush(c), shape)
@@ -132,14 +227,20 @@ fun Modifier.glassHighlight(shape: Shape, color: Color, thickness: Dp = 1.dp): M
 }
 
 fun Modifier.glassCell(c: GlassColors, shape: Shape = GlassShapes.cell): Modifier =
-    clip(shape)
-        .background(c.cell)
-        .then(if (c.translucent) Modifier.glassHighlight(shape, c.highlight).glassRim(shape, c) else Modifier)
+    shadow(10.dp, shape, clip = false, ambientColor = c.neonTeal.copy(alpha = 0.28f), spotColor = c.neonViolet.copy(alpha = 0.34f))
+        .clip(shape)
+        .background(glassFillBrush(c.cell, c))
+        .glassFacets(shape, c)
+        .glassHighlight(shape, c.highlight)
+        .glassRim(shape, c, 1.2.dp)
 
 fun Modifier.glassModule(c: GlassColors, shape: Shape = GlassShapes.module): Modifier =
-    clip(shape)
-        .background(c.module)
-        .then(if (c.reduced) Modifier else Modifier.glassHighlight(shape, c.highlight).glassRim(shape, c))
+    shadow(10.dp, shape, clip = false, ambientColor = c.neonTeal.copy(alpha = 0.28f), spotColor = c.neonViolet.copy(alpha = 0.34f))
+        .clip(shape)
+        .background(glassFillBrush(c.module, c))
+        .glassFacets(shape, c)
+        .then(if (c.reduced) Modifier else Modifier.glassHighlight(shape, c.highlight))
+        .glassRim(shape, c, 1.2.dp)
 
 fun Modifier.glassChrome(
     c: GlassColors,
@@ -154,11 +255,18 @@ fun Modifier.glassChrome(
     if (backdrop == null || c.reduced) {
         val fill = if (c.reduced) c.chromeSolid else lerp(c.chromeSolid, surface, 0.35f).copy(alpha = maxOf(surface.alpha, 0.9f))
         return this
-            .then(if (elevated) Modifier.shadow(8.dp, shape, clip = false, ambientColor = c.shadow, spotColor = c.shadow) else Modifier)
+            .then(
+                if (elevated) {
+                    Modifier.shadow(10.dp, shape, clip = false, ambientColor = c.neonTeal.copy(alpha = 0.30f), spotColor = c.neonViolet.copy(alpha = 0.38f))
+                } else {
+                    Modifier
+                },
+            )
             .clip(shape)
-            .background(fill)
+            .background(glassFillBrush(fill, c))
+            .glassFacets(shape, c, intensity = 0.7f)
             .glassHighlight(shape, c.highlight)
-            .glassRim(shape, c)
+            .glassRim(shape, c, 1.2.dp)
     }
     val fill = if (isRenderEffectSupported()) surface else c.chromeSolid.copy(alpha = 0.94f)
     return this.drawBackdrop(
@@ -172,7 +280,7 @@ fun Modifier.glassChrome(
         highlight = { glassHighlightOf(tilt) },
         shadow = if (elevated) ({ Shadow(radius = 24.dp, color = c.shadow) }) else null,
         onDrawSurface = { drawRect(fill) },
-    )
+    ).glassFacets(shape, c, intensity = 0.7f).glassRim(shape, c, 1.2.dp)
 }
 
 fun glassHighlightOf(tilt: State<Float>?): Highlight =
@@ -325,7 +433,7 @@ fun GlassCapsuleButton(
     Row(
         modifier
             .glassPress(source)
-            .height(32.dp)
+            .height(34.dp)
             .glassChrome(c, GlassShapes.capsule, elevated = false)
             .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
@@ -368,7 +476,14 @@ fun GlassSwitch(
             .size(width = 63.dp, height = 28.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(GlassShapes.capsule)
-            .background(track)
+            .background(
+                if (checked) {
+                    Brush.horizontalGradient(listOf(c.neonTeal, c.neonViolet))
+                } else {
+                    Brush.horizontalGradient(listOf(track, track))
+                },
+            )
+            .glassRim(GlassShapes.capsule, c, 1.dp)
             .then(
                 if (onCheckedChange != null) {
                     Modifier.toggleable(checked, source, null, enabled, Role.Switch, onCheckedChange)
@@ -424,8 +539,13 @@ fun GlassSegmented(
                 .fillMaxHeight()
                 .shadow(3.dp, GlassShapes.capsule, clip = false, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
                 .clip(GlassShapes.capsule)
-                .background(c.thumb)
-                .glassHighlight(GlassShapes.capsule, c.highlight),
+                .background(
+                    Brush.linearGradient(
+                        listOf(c.neonTeal.copy(alpha = 0.38f), c.thumb, c.neonViolet.copy(alpha = 0.42f)),
+                    ),
+                )
+                .glassHighlight(GlassShapes.capsule, c.highlight)
+                .glassRim(GlassShapes.capsule, c, 1.dp),
         )
         Row(Modifier.fillMaxWidth().fillMaxHeight().selectableGroup()) {
             options.forEachIndexed { index, label ->
@@ -474,8 +594,8 @@ fun GlassSectionHeader(title: String, modifier: Modifier = Modifier, trailing: S
     ) {
         Text(
             title.uppercase(),
-            style = GlassType.footnote().copy(letterSpacing = 0.05.sp),
-            color = c.label2,
+            style = GlassType.footnote().copy(letterSpacing = 0.05.sp, fontWeight = FontWeight.SemiBold),
+            color = c.neonTeal.copy(alpha = 0.92f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -545,7 +665,8 @@ fun GlassBadge(
             .shadow(1.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))
             .clip(shape)
             .background(brush)
-            .glassHighlight(shape, Color.White.copy(alpha = 0.5f), 0.5.dp),
+            .glassHighlight(shape, Color.White.copy(alpha = 0.5f), 0.5.dp)
+            .glassRim(shape, Glass.colors, 1.dp),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -581,8 +702,12 @@ fun GlassGroup(
                 val stroke = maxOf(1f, 0.5.dp.toPx())
                 val x0 = if (rtl) 0f else start
                 val width = size.width - start
+                val sepBrush = Brush.horizontalGradient(
+                    0f to c.neonTeal.copy(alpha = 0.22f),
+                    1f to c.neonViolet.copy(alpha = 0.30f),
+                )
                 lines.ys.forEach { y ->
-                    drawRect(c.separator, topLeft = Offset(x0, y - stroke), size = Size(width, stroke))
+                    drawRect(sepBrush, topLeft = Offset(x0, y - stroke), size = Size(width, stroke))
                 }
             },
     ) { measurables, constraints ->
@@ -661,7 +786,7 @@ fun GlassRow(
         }
         if (trailing != null) trailing()
         if (chevron) {
-            Icon(GlassIcons.ChevronRight, contentDescription = null, tint = c.label3, modifier = Modifier.size(15.dp))
+            Icon(GlassIcons.ChevronRight, contentDescription = null, tint = c.neonViolet.copy(alpha = 0.85f), modifier = Modifier.size(15.dp))
         }
     }
 }
@@ -706,8 +831,14 @@ fun GlassRadio(selected: Boolean, modifier: Modifier = Modifier) {
         modifier
             .size(22.dp)
             .clip(CircleShape)
-            .background(if (selected) c.tint else Color.Transparent)
-            .then(if (selected) Modifier else Modifier.border(1.5.dp, c.label3, CircleShape)),
+            .background(
+                if (selected) {
+                    Brush.linearGradient(listOf(c.neonTeal, c.neonViolet))
+                } else {
+                    Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                },
+            )
+            .then(if (selected) Modifier.glassRim(CircleShape, c, 1.dp) else Modifier.border(1.5.dp, c.neonViolet.copy(alpha = 0.6f), CircleShape)),
         contentAlignment = Alignment.Center,
     ) {
         if (selected) Icon(GlassIcons.CheckBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))

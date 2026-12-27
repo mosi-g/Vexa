@@ -143,10 +143,6 @@ internal fun BentoMapLayout(
                     color = c.onStage.copy(alpha = 0.85f),
                     modifier = Modifier.weight(1f),
                 )
-                val ping = info.pingMs
-                if (connected && ping != null) {
-                    BentoPill("$ping ms", c.chipOnStage, c.onStage, dot = if (ping < 300) c.goodOnStage else c.mid, numeric = true)
-                }
             }
             if (info.loading) {
                 LoadingIndicator(Modifier.align(Alignment.Center).size(56.dp), color = c.lime)

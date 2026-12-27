@@ -1,5 +1,4 @@
 @file:OptIn(
-    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
     androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
 )
 
@@ -21,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,8 +42,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,10 +54,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,21 +76,19 @@ import dev.cluvex.zedsecure.platform.isoCountries
 import dev.cluvex.zedsecure.platform.systemRegion
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
-import dev.cluvex.zedsecure.ui.components.MorphingBlob
-import dev.cluvex.zedsecure.ui.noir.Noir
-import dev.cluvex.zedsecure.ui.noir.NoirBadge
-import dev.cluvex.zedsecure.ui.noir.NoirButton
-import dev.cluvex.zedsecure.ui.noir.NoirButtonKind
-import dev.cluvex.zedsecure.ui.noir.NoirCard
-import dev.cluvex.zedsecure.ui.noir.NoirEyebrow
+import dev.cluvex.zedsecure.ui.glass.Glass
+import dev.cluvex.zedsecure.ui.glass.GlassSegmented
+import dev.cluvex.zedsecure.ui.glass.GlassShapes
+import dev.cluvex.zedsecure.ui.glass.GlassSwitch
+import dev.cluvex.zedsecure.ui.glass.GlassType
+import dev.cluvex.zedsecure.ui.glass.GlassVMark
+import dev.cluvex.zedsecure.ui.glass.drawGlassWallpaper
+import dev.cluvex.zedsecure.ui.glass.glassFacets
+import dev.cluvex.zedsecure.ui.glass.glassModule
+import dev.cluvex.zedsecure.ui.glass.glassRim
 import dev.cluvex.zedsecure.ui.noir.NoirFlag
 import dev.cluvex.zedsecure.ui.noir.NoirPalette
-import dev.cluvex.zedsecure.ui.noir.NoirSearchField
-import dev.cluvex.zedsecure.ui.noir.NoirSegmented
 import dev.cluvex.zedsecure.ui.noir.NoirSettingsSwatch
-import dev.cluvex.zedsecure.ui.noir.NoirShapes
-import dev.cluvex.zedsecure.ui.noir.NoirSwitch
-import dev.cluvex.zedsecure.ui.noir.NoirType
 import dev.cluvex.zedsecure.ui.noir.noirSettingsAccentName
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import org.jetbrains.compose.resources.painterResource
@@ -127,16 +131,20 @@ private fun rememberRegionGuesses(): List<RegionGuess> {
 
 private const val NETWORK_LOOKUP_MS = 8_000L
 
+/**
+ * First-run setup in the Vexa Liquid Glass look: dark aurora wallpaper,
+ * translucent glass cards with the shiny teal-to-violet rim and facet seams
+ * of the app icon. Setup only — there is no guided tour.
+ */
 @Composable
 fun OnboardingFlow(
     settings: AppSettings,
     onUpdate: ((AppSettings) -> AppSettings) -> Unit,
     onLanguage: (AppLanguage) -> Unit,
-    onStartTour: () -> Unit,
     onFinish: () -> Unit,
     replay: Boolean = false,
 ) {
-    val c = Noir.colors
+    val c = Glass.colors
     var step by rememberSaveable { mutableIntStateOf(0) }
     var region by rememberSaveable { mutableStateOf(settings.regionCode) }
     var picked by rememberSaveable { mutableStateOf(settings.regionCode.isNotBlank()) }
@@ -172,7 +180,11 @@ fun OnboardingFlow(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(c.ground)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawBehind { drawGlassWallpaper(c.wallpaper, c.dark) },
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -183,9 +195,9 @@ fun OnboardingFlow(
                 StepTrail(step, LAST_STEP + 1, Modifier.weight(1f))
                 if (step < LAST_STEP) {
                     Text(
-                        stringResource(Res.string.onb_skip_tour),
-                        style = NoirType.label(14.sp),
-                        color = c.text2,
+                        stringResource(Res.string.onb_skip),
+                        style = GlassType.subhead().copy(fontWeight = FontWeight.SemiBold),
+                        color = c.label2,
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .clickable(role = Role.Button, onClick = onFinish)
@@ -246,13 +258,9 @@ fun OnboardingFlow(
                 }
                 Spacer(Modifier.weight(1f))
                 if (step == LAST_STEP) {
-                    FlowButton(stringResource(Res.string.onb_finish), primary = false) {
+                    FlowButton(stringResource(Res.string.onb_finish), primary = true) {
                         commit()
                         onFinish()
-                    }
-                    FlowButton(stringResource(Res.string.onb_start_tour), primary = true) {
-                        commit()
-                        onStartTour()
                     }
                 } else {
                     FlowButton(stringResource(Res.string.onb_next), primary = true, enabled = step != 1 || region.isNotBlank()) { step++ }
@@ -264,62 +272,119 @@ fun OnboardingFlow(
 
 @Composable
 private fun StepTrail(current: Int, total: Int, modifier: Modifier) {
-    val c = Noir.colors
+    val c = Glass.colors
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(total) { i ->
             val width by animateDpAsState(if (i == current) 34.dp else 10.dp, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), label = "trail-width")
-            val color by animateColorAsState(if (i <= current) c.accent else c.raised2, label = "trail-color")
-            Box(Modifier.height(10.dp).width(width).clip(RoundedCornerShape(5.dp)).background(color))
+            Box(
+                Modifier
+                    .height(10.dp)
+                    .width(width)
+                    .clip(RoundedCornerShape(5.dp))
+                    .then(
+                        if (i <= current) {
+                            Modifier.background(Brush.horizontalGradient(listOf(c.neonTeal, c.neonViolet)))
+                        } else {
+                            Modifier.background(c.fill).border(1.dp, c.separator, RoundedCornerShape(5.dp))
+                        },
+                    ),
+            )
         }
     }
 }
 
 @Composable
 private fun FlowButton(label: String, primary: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    NoirButton(
-        text = label,
-        onClick = onClick,
-        kind = if (primary) NoirButtonKind.Accent else NoirButtonKind.Secondary,
-        enabled = enabled,
-        height = 54.dp,
+    val c = Glass.colors
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        Modifier
+            .height(54.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .then(
+                if (primary) {
+                    Modifier
+                        .clip(shape)
+                        .background(Brush.linearGradient(listOf(c.neonTeal, c.neonViolet)))
+                        .glassFacets(shape, c, intensity = 0.8f)
+                        .glassRim(shape, c, 1.2.dp)
+                } else {
+                    Modifier.glassModule(c, shape)
+                },
+            )
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = GlassType.headline(),
+            color = if (primary) Color.White else c.label,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun GlassCard(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(10.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = Glass.colors
+    Column(
+        modifier.glassModule(c).padding(contentPadding),
+        verticalArrangement = verticalArrangement,
+        content = content,
+    )
+}
+
+@Composable
+private fun Eyebrow(text: String) {
+    Text(
+        text.uppercase(),
+        style = GlassType.footnote().copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
+        color = Glass.colors.neonTeal.copy(alpha = 0.92f),
     )
 }
 
 @Composable
 private fun StepTitle(title: String, body: String) {
-    val c = Noir.colors
+    val c = Glass.colors
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = NoirType.hero(34.sp), color = c.text)
-        Text(body, style = NoirType.body(15.sp), color = c.text2)
+        Text(title, style = GlassType.largeTitle(), color = c.label)
+        Text(body, style = GlassType.subhead(), color = c.label2)
     }
 }
 
 @Composable
 private fun WelcomeStep(settings: AppSettings, onLanguage: (AppLanguage) -> Unit) {
-    val c = Noir.colors
+    val c = Glass.colors
     Column(
         Modifier.fillMaxSize().appVerticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        NoirCard(
-            color = c.chalk,
-            outline = null,
-            contentPadding = PaddingValues(22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            MorphingBlob(
-                progress = 0.35f,
-                brush = androidx.compose.ui.graphics.SolidColor(c.accent),
-                startShape = MaterialShapes.Cookie9Sided,
-                endShape = MaterialShapes.SoftBurst,
-                modifier = Modifier.size(76.dp),
+        GlassCard(contentPadding = PaddingValues(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(
+                Modifier
+                    .size(76.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF050A1E))
+                    .glassFacets(RoundedCornerShape(22.dp), c)
+                    .glassRim(RoundedCornerShape(22.dp), c, 1.2.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(Res.drawable.ic_zed_glyph), contentDescription = null, tint = c.onAccent, modifier = Modifier.size(34.dp))
+                GlassVMark(Modifier.size(46.dp))
             }
-            Text(stringResource(Res.string.app_name), style = NoirType.hero(40.sp), color = c.onChalk)
-            Text(stringResource(Res.string.onb_welcome_body), style = NoirType.body(15.sp), color = c.onChalk.copy(alpha = 0.88f))
+            Text(
+                stringResource(Res.string.app_name),
+                style = GlassType.largeTitle().copy(fontSize = 40.sp, lineHeight = 46.sp),
+                color = c.label,
+            )
+            Text(stringResource(Res.string.onb_welcome_body), style = GlassType.subhead(), color = c.label2)
         }
-        NoirEyebrow(stringResource(Res.string.onb_lang_title))
+        Eyebrow(stringResource(Res.string.onb_lang_title))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
             listOf(
                 AppLanguage.System to stringResource(Res.string.settings_language_system),
@@ -340,21 +405,34 @@ private fun WelcomeStep(settings: AppSettings, onLanguage: (AppLanguage) -> Unit
 
 @Composable
 private fun ChoiceTile(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val c = Noir.colors
-    val container by animateColorAsState(if (selected) c.accent else c.raised, label = "choice-bg")
-    val content by animateColorAsState(if (selected) c.onAccent else c.text, label = "choice-fg")
+    val c = Glass.colors
+    val shape = RoundedCornerShape(18.dp)
     Box(
         modifier
             .heightIn(min = 58.dp)
-            .clip(NoirShapes.small())
-            .background(container)
-            .border(1.dp, if (selected) c.accent else c.line, NoirShapes.small())
+            .then(
+                if (selected) {
+                    Modifier
+                        .clip(shape)
+                        .background(Brush.linearGradient(listOf(c.neonTeal.copy(alpha = 0.85f), c.neonViolet.copy(alpha = 0.85f))))
+                        .glassFacets(shape, c, intensity = 0.7f)
+                        .glassRim(shape, c, 1.2.dp)
+                } else {
+                    Modifier.glassModule(c, shape)
+                },
+            )
             .semantics { this.selected = selected }
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(label, style = NoirType.label(16.sp), color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            label,
+            style = GlassType.headline(),
+            color = if (selected) Color.White else c.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -370,7 +448,7 @@ private fun regionSourceLabel(source: RegionSource): String = stringResource(
 
 @Composable
 private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<RegionGuess>, onPick: (String) -> Unit) {
-    val c = Noir.colors
+    val c = Glass.colors
     var query by rememberSaveable { mutableStateOf("") }
     val all = remember { isoCountries() }
     val named = remember(all) { all.map { it to dev.cluvex.zedsecure.ui.servers.countryName(it) }.sortedBy { it.second.lowercase() } }
@@ -382,17 +460,14 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
         if (region.isBlank()) {
             Text(
                 stringResource(Res.string.onb_region_needed),
-                style = NoirType.body(14.sp),
-                color = c.accent,
+                style = GlassType.subhead(),
+                color = c.neonTeal,
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
             Spacer(Modifier.height(10.dp))
         } else {
-            NoirCard(
-                modifier = Modifier.padding(horizontal = 20.dp),
-                shape = NoirShapes.small(),
-                color = c.chalk,
-                outline = null,
+            GlassCard(
+                modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(),
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
@@ -403,15 +478,28 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                         Text(
                             detectedBy?.let { stringResource(Res.string.onb_region_detected, regionSourceLabel(it)) }
                                 ?: stringResource(Res.string.onb_region_picked),
-                            style = NoirType.caption(12.sp),
-                            color = c.onChalk.copy(alpha = 0.8f),
+                            style = GlassType.caption(),
+                            color = c.label2,
                         )
-                        Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = NoirType.title(22.sp), color = c.onChalk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            dev.cluvex.zedsecure.ui.servers.countryName(region),
+                            style = GlassType.title2(),
+                            color = c.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         if (detectedBy != null) {
-                            Text(stringResource(Res.string.onb_region_change_hint), style = NoirType.body(12.5.sp), color = c.onChalk.copy(alpha = 0.75f))
+                            Text(stringResource(Res.string.onb_region_change_hint), style = GlassType.footnote(), color = c.label2)
                         }
                     }
-                    NoirBadge(region, color = c.onAccent, container = c.accent)
+                    Box(
+                        Modifier
+                            .clip(GlassShapes.badge)
+                            .background(Brush.linearGradient(listOf(c.neonTeal, c.neonViolet)))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(region, style = GlassType.caption().copy(fontWeight = FontWeight.Bold), color = Color.White)
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -426,9 +514,7 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                 others.forEach { guess ->
                     Row(
                         Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(c.raised)
-                            .border(1.dp, c.line, RoundedCornerShape(18.dp))
+                            .glassModule(c, RoundedCornerShape(18.dp))
                             .clickable(role = Role.Button) { onPick(guess.code) }
                             .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -436,31 +522,40 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                         NoirFlag(guess.code, size = 26.dp)
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text(dev.cluvex.zedsecure.ui.servers.countryName(guess.code), style = NoirType.label(14.sp), color = c.text, maxLines = 1)
-                            Text(regionSourceLabel(guess.source), style = NoirType.caption(11.sp), color = c.text2, maxLines = 1)
+                            Text(dev.cluvex.zedsecure.ui.servers.countryName(guess.code), style = GlassType.subhead().copy(fontWeight = FontWeight.SemiBold), color = c.label, maxLines = 1)
+                            Text(regionSourceLabel(guess.source), style = GlassType.caption(), color = c.label2, maxLines = 1)
                         }
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
         }
-        NoirSearchField(query, { query = it }, stringResource(Res.string.onb_region_search), Modifier.padding(horizontal = 20.dp), clearLabel = stringResource(Res.string.action_clear))
+        GlassSearchField(query, { query = it }, stringResource(Res.string.onb_region_search), Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(8.dp))
         val list = rememberLazyListState()
         LazyColumn(
             state = list,
             modifier = Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(shown, key = { it.first }) { (code, name) ->
                 val active = code == region
+                val shape = RoundedCornerShape(18.dp)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(NoirShapes.small())
-                        .background(if (active) c.raised3 else c.raised)
-                        .border(1.dp, if (active) c.accent else c.line, NoirShapes.small())
+                        .then(
+                            if (active) {
+                                Modifier
+                                    .clip(shape)
+                                    .background(Brush.linearGradient(listOf(c.neonTeal.copy(alpha = 0.30f), c.neonViolet.copy(alpha = 0.30f))))
+                                    .glassFacets(shape, c, intensity = 0.6f)
+                                    .glassRim(shape, c, 1.2.dp)
+                            } else {
+                                Modifier.glassModule(c, shape)
+                            },
+                        )
                         .semantics { selected = active }
                         .clickable(role = Role.RadioButton) { onPick(code) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -468,10 +563,50 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                 ) {
                     NoirFlag(code, size = 34.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text(name, style = NoirType.body(15.sp), color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(code, style = NoirType.mono(13.sp), color = c.text2)
+                    Text(name, style = GlassType.subhead(), color = c.label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(code, style = GlassType.footnote(), color = if (active) c.neonTeal else c.label2)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GlassSearchField(value: String, onValue: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+    val c = Glass.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .glassModule(c, RoundedCornerShape(percent = 50))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(Res.drawable.ic_search), contentDescription = null, tint = c.neonTeal, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(placeholder, style = GlassType.subhead(), color = c.label3, maxLines = 1)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValue,
+                singleLine = true,
+                textStyle = GlassType.subhead().copy(color = c.label),
+                cursorBrush = SolidColor(c.neonTeal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (value.isNotEmpty()) {
+            Icon(
+                painterResource(Res.drawable.ic_close),
+                contentDescription = stringResource(Res.string.action_clear),
+                tint = c.label2,
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { onValue("") },
+            )
         }
     }
 }
@@ -494,7 +629,7 @@ private fun RulesStep(
     proxyAll: Boolean,
     onProxyAll: (Boolean) -> Unit,
 ) {
-    val c = Noir.colors
+    val c = Glass.colors
     val country = if (region.isBlank()) "" else dev.cluvex.zedsecure.ui.servers.countryName(region)
     Column(
         Modifier.fillMaxSize().appVerticalScroll(rememberScrollState()),
@@ -527,16 +662,24 @@ private fun RulesStep(
             RuleSwitch(stringResource(Res.string.onb_rules_quic), stringResource(Res.string.onb_rules_quic_sum), blockQuic, live, onBlockQuic)
             RuleSwitch(stringResource(Res.string.onb_rules_torrent), stringResource(Res.string.onb_rules_torrent_sum), directTorrent && !proxyAll, live && !proxyAll, onDirectTorrent)
             if (live) {
-                NoirCard(shape = NoirShapes.small(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.onb_rules_preview, preview.size), style = NoirType.caption(12.sp), color = c.text2)
+                GlassCard(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(Res.string.onb_rules_preview, preview.size), style = GlassType.caption(), color = c.label2)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         preview.forEach { rule ->
                             val fg = when (rule.outboundTag) {
-                                RulesetItem.OUTBOUND_BLOCK -> c.bad
-                                RulesetItem.OUTBOUND_DIRECT -> c.good
-                                else -> c.accent
+                                RulesetItem.OUTBOUND_BLOCK -> c.red
+                                RulesetItem.OUTBOUND_DIRECT -> c.neonGreen
+                                else -> c.neonTeal
                             }
-                            NoirBadge(rule.remarks, color = fg, container = fg.copy(alpha = 0.16f))
+                            Box(
+                                Modifier
+                                    .clip(GlassShapes.badge)
+                                    .background(fg.copy(alpha = 0.16f))
+                                    .border(1.dp, fg.copy(alpha = 0.45f), GlassShapes.badge)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(rule.remarks, style = GlassType.caption().copy(fontWeight = FontWeight.SemiBold), color = fg)
+                            }
                         }
                     }
                 }
@@ -555,13 +698,12 @@ private fun RuleSwitch(
     onChange: (Boolean) -> Unit,
     flag: String? = null,
 ) {
-    val c = Noir.colors
+    val c = Glass.colors
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(NoirShapes.small())
-            .background(c.raised)
-            .border(1.dp, c.line, NoirShapes.small())
+            .alpha(if (enabled) 1f else 0.55f)
+            .glassModule(c, RoundedCornerShape(20.dp))
             .clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -571,36 +713,37 @@ private fun RuleSwitch(
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = NoirType.label(16.sp), color = if (enabled) c.text else c.text2)
-            Text(summary, style = NoirType.body(12.5.sp), color = c.text2)
+            Text(title, style = GlassType.headline(), color = c.label)
+            Text(summary, style = GlassType.footnote(), color = c.label2)
         }
         Spacer(Modifier.width(8.dp))
-        NoirSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        GlassSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
 @Composable
 private fun LookStep(settings: AppSettings, onUpdate: ((AppSettings) -> AppSettings) -> Unit) {
+    val modes = listOf(ThemeMode.System, ThemeMode.Light, ThemeMode.Dark)
     Column(
         Modifier.fillMaxSize().appVerticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         StepTitle(stringResource(Res.string.onb_look_title), stringResource(Res.string.onb_look_body))
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            NoirEyebrow(stringResource(Res.string.onb_theme_title))
-            NoirSegmented(
+            Eyebrow(stringResource(Res.string.onb_theme_title))
+            GlassSegmented(
                 options = listOf(
-                    ThemeMode.System to stringResource(Res.string.settings_theme_system),
-                    ThemeMode.Light to stringResource(Res.string.settings_theme_light),
-                    ThemeMode.Dark to stringResource(Res.string.settings_theme_dark),
+                    stringResource(Res.string.settings_theme_system),
+                    stringResource(Res.string.settings_theme_light),
+                    stringResource(Res.string.settings_theme_dark),
                 ),
-                selected = settings.themeMode,
-                onSelect = { mode -> onUpdate { it.copy(themeMode = mode) } },
+                selected = modes.indexOf(settings.themeMode).coerceAtLeast(0),
+                onSelect = { index -> onUpdate { it.copy(themeMode = modes[index]) } },
             )
         }
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            NoirEyebrow(stringResource(Res.string.noir_customize_accent))
-            NoirCard(contentPadding = PaddingValues(14.dp)) {
+            Eyebrow(stringResource(Res.string.noir_customize_accent))
+            GlassCard(contentPadding = PaddingValues(14.dp)) {
                 FlowRow(
                     Modifier.fillMaxWidth().selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -625,42 +768,42 @@ private fun LookStep(settings: AppSettings, onUpdate: ((AppSettings) -> AppSetti
 
 @Composable
 private fun ReadyStep(region: String, applyRules: Boolean, rules: Int) {
-    val c = Noir.colors
+    val c = Glass.colors
     Column(
         Modifier.fillMaxSize().appVerticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        NoirCard(
-            color = c.accent,
-            outline = null,
-            contentPadding = PaddingValues(22.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        GlassCard(contentPadding = PaddingValues(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
-                Modifier.size(58.dp).clip(CircleShape).background(c.onAccent),
+                Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(c.neonTeal, c.neonViolet)))
+                    .glassFacets(CircleShape, c, intensity = 0.8f)
+                    .glassRim(CircleShape, c, 1.2.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(Res.drawable.ic_check), contentDescription = null, tint = c.accent, modifier = Modifier.size(28.dp))
+                Icon(painterResource(Res.drawable.ic_check), contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
             }
-            Text(stringResource(Res.string.onb_ready_title), style = NoirType.hero(34.sp), color = c.onAccent)
-            Text(stringResource(Res.string.onb_tour_body), style = NoirType.body(15.sp), color = c.onAccent.copy(alpha = 0.85f))
+            Text(stringResource(Res.string.onb_ready_title), style = GlassType.largeTitle(), color = c.label)
+            Text(stringResource(Res.string.onb_ready_body), style = GlassType.subhead(), color = c.label2)
         }
         if (region.isNotBlank()) {
-            NoirCard(shape = NoirShapes.small(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            GlassCard(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     NoirFlag(region, size = 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = NoirType.label(16.sp), color = c.text)
+                        Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = GlassType.headline(), color = c.label)
                         Text(
                             if (applyRules) stringResource(Res.string.onb_ready_rules, rules) else stringResource(Res.string.onb_ready_kept),
-                            style = NoirType.body(14.sp),
-                            color = c.text2,
+                            style = GlassType.subhead(),
+                            color = c.label2,
                         )
                     }
                 }
             }
         }
-        Text(stringResource(Res.string.onb_tour_note), style = NoirType.body(14.sp), color = c.text2)
+        Text(stringResource(Res.string.onb_ready_note), style = GlassType.subhead(), color = c.label2)
     }
 }

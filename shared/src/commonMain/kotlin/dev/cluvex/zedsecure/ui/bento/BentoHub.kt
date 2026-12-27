@@ -120,7 +120,6 @@ import dev.cluvex.zedsecure.shared.resources.ic_open_in_full
 import dev.cluvex.zedsecure.shared.resources.ic_remove
 import dev.cluvex.zedsecure.shared.resources.ic_restart_alt
 import dev.cluvex.zedsecure.shared.resources.settings_title
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import dev.cluvex.zedsecure.ui.platform.rememberAppSheetState
 import dev.cluvex.zedsecure.ui.settings.SettingsArt
@@ -137,7 +136,6 @@ data class BentoHubEntry(
     val summary: String,
     val art: SettingsArt,
     val keywords: List<String> = emptyList(),
-    val tourKey: String? = null,
     val onOpen: () -> Unit,
 )
 
@@ -492,7 +490,7 @@ private fun TileBoard(
                             onLongPress = onEnterEdit,
                             onHide = { onCommit(layoutNow.without(entry.key)) },
                             onResize = { onCommit(layoutNow.resized(entry.key)) },
-                            modifier = Modifier.fillMaxSize().then(entry.tourKey?.let { Modifier.tourTarget(it) } ?: Modifier),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }

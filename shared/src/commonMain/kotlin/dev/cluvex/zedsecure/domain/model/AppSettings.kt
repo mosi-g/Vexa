@@ -232,7 +232,7 @@ data class AppSettings(
 
     val ai: dev.cluvex.zedsecure.domain.ai.AiSettings = dev.cluvex.zedsecure.domain.ai.AiSettings(),
 
-    val themeMode: ThemeMode = ThemeMode.System,
+    val themeMode: ThemeMode = ThemeMode.Dark,
     val dynamicColor: Boolean = false,
 
     val accentColor: Int = 0,

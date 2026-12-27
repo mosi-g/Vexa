@@ -38,8 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,7 +86,7 @@ private fun FloatingPillBar(
                     selected = current == dest,
                     compact = compact,
                     onClick = { onSelect(dest) },
-                    modifier = Modifier.tourTarget(TourTargets.nav(dest.name)),
+                    modifier = Modifier,
                 )
             }
         }
@@ -130,7 +128,7 @@ private fun ExpressivePillBar(tabs: List<TopDestination>, current: TopDestinatio
                         shape = CircleShape,
                         color = bg,
                         contentColor = fg,
-                        modifier = Modifier.tourTarget(TourTargets.nav(dest.name)),
+                        modifier = Modifier,
                     ) {
                         Row(
                             Modifier.padding(horizontal = if (selected) 14.dp else 12.dp, vertical = 10.dp),
@@ -176,7 +174,7 @@ private fun MaterialBar(
         tabs.forEach { dest ->
             val selected = current == dest
             NavigationBarItem(
-                modifier = Modifier.tourTarget(TourTargets.nav(dest.name)),
+                modifier = Modifier,
                 selected = selected,
                 onClick = { onSelect(dest) },
                 icon = {
@@ -231,7 +229,7 @@ private fun MinimalBar(tabs: List<TopDestination>, current: TopDestination, onSe
             )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.tourTarget(TourTargets.nav(dest.name)),
+                modifier = Modifier,
             ) {
                 IconButton(onClick = { onSelect(dest) }) {
                     Icon(

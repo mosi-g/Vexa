@@ -27,8 +27,6 @@ import androidx.compose.ui.Modifier
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import dev.cluvex.zedsecure.ui.motion.transitionDecoration
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTargetInPage
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.foundation.background
@@ -115,7 +113,6 @@ fun SettingsScreen(
 
     onDeepLinkBack: (() -> Unit)? = null,
 
-    onReplayTour: (() -> Unit)? = null,
 
     onReplaySetup: (() -> Unit)? = null,
 
@@ -210,7 +207,6 @@ fun SettingsScreen(
                         noirFrom = SettingsPage.Root
                         page = SettingsPage.NoirStyle
                     },
-                    onReplayTour = onReplayTour,
                     onReplaySetup = onReplaySetup,
                     hasAi = ai != null,
                 )
@@ -221,7 +217,6 @@ fun SettingsScreen(
                     modifier = modifier,
                     onOpen = { page = it },
                     onAbout = { page = SettingsPage.About },
-                    onReplayTour = onReplayTour,
                     onReplaySetup = onReplaySetup,
                     hasAi = ai != null,
                 )
@@ -232,7 +227,6 @@ fun SettingsScreen(
                     modifier = modifier,
                     onOpen = { page = it },
                     onAbout = { page = SettingsPage.About },
-                    onReplayTour = onReplayTour,
                     onReplaySetup = onReplaySetup,
                     hasAi = ai != null,
                     onUpdate = onUpdate,
@@ -244,7 +238,6 @@ fun SettingsScreen(
                     modifier = modifier,
                     onOpen = { page = it },
                     onAbout = { page = SettingsPage.About },
-                    onReplayTour = onReplayTour,
                     onReplaySetup = onReplaySetup,
                     hasAi = ai != null,
                 )
@@ -368,7 +361,6 @@ private fun RootPage(
     modifier: Modifier,
     onOpen: (SettingsPage) -> Unit,
     onAbout: () -> Unit,
-    onReplayTour: (() -> Unit)?,
     onReplaySetup: (() -> Unit)?,
 
     hasAi: Boolean,
@@ -390,7 +382,7 @@ private fun RootPage(
             reduceMotion = settings.reduceMotion,
         )
 
-        SettingsGroup(modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_SUPPORT)) {
+        SettingsGroup(modifier = Modifier) {
             SettingsBannerRow(
                 stringResource(Res.string.support_title),
                 stringResource(Res.string.support_subtitle),
@@ -400,7 +392,7 @@ private fun RootPage(
 
         SettingsGroup(
             stringResource(Res.string.settings_group_personal),
-            modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_LOOK),
+            modifier = Modifier,
         ) {
             SettingsMenuRow(
                 stringResource(Res.string.title_ui_settings),
@@ -424,13 +416,6 @@ private fun RootPage(
                     art = SettingsArts.Ai,
                 ) { onOpen(SettingsPage.Ai) }
             }
-            if (onReplayTour != null) {
-                SettingsMenuRow(
-                    stringResource(Res.string.tour_replay_title),
-                    stringResource(Res.string.tour_replay_subtitle),
-                    art = SettingsArts.Tour,
-                ) { onReplayTour() }
-            }
             if (onReplaySetup != null) {
                 SettingsMenuRow(
                     stringResource(Res.string.onb_replay_title),
@@ -442,7 +427,7 @@ private fun RootPage(
 
         SettingsGroup(
             stringResource(Res.string.routing_title),
-            modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_ROUTING),
+            modifier = Modifier,
         ) {
             SettingsMenuRow(
                 stringResource(Res.string.routing_title),
@@ -467,7 +452,7 @@ private fun RootPage(
 
         SettingsGroup(
             stringResource(Res.string.title_tunnels_settings),
-            modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_TUNNELS),
+            modifier = Modifier,
         ) {
             SettingsMenuRow(
                 stringResource(Res.string.title_dns_protocols),
@@ -488,7 +473,7 @@ private fun RootPage(
 
         SettingsGroup(
             stringResource(Res.string.title_core_settings),
-            modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_CORE),
+            modifier = Modifier,
         ) {
             SettingsMenuRow(
                 stringResource(Res.string.title_vpn_settings),
@@ -529,7 +514,7 @@ private fun RootPage(
 
         SettingsGroup(
             stringResource(Res.string.settings_group_tools),
-            modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_TOOLS),
+            modifier = Modifier,
         ) {
             SettingsMenuRow(
                 stringResource(Res.string.map_title),
@@ -550,7 +535,7 @@ private fun RootPage(
 
         SettingsGroup(
             stringResource(Res.string.settings_about),
-            modifier = Modifier.tourTargetInPage(TourTargets.SETTINGS_ABOUT),
+            modifier = Modifier,
         ) {
             val fromPlay = platform.distribution == Distribution.PlayStore
             SettingsMenuRow(
@@ -609,7 +594,6 @@ private fun GlassRoot(
     modifier: Modifier,
     onOpen: (SettingsPage) -> Unit,
     onAbout: () -> Unit,
-    onReplayTour: (() -> Unit)?,
     onReplaySetup: (() -> Unit)?,
     hasAi: Boolean,
 ) {
@@ -761,7 +745,6 @@ private fun BentoRoot(
     modifier: Modifier,
     onOpen: (SettingsPage) -> Unit,
     onAbout: () -> Unit,
-    onReplayTour: (() -> Unit)?,
     onReplaySetup: (() -> Unit)?,
     hasAi: Boolean,
     onUpdate: ((AppSettings) -> AppSettings) -> Unit,
@@ -840,7 +823,6 @@ private fun BentoRoot(
                 stringResource(Res.string.title_pref_home_after_select),
                 stringResource(Res.string.nav_style_title),
             ),
-            tourKey = TourTargets.SETTINGS_LOOK,
         ) { onOpen(SettingsPage.Ui) })
         add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
             key = "vpn",
@@ -861,7 +843,6 @@ private fun BentoRoot(
                 stringResource(Res.string.bento_net_change_title),
                 "MTU", "IPv6", "TUN",
             ),
-            tourKey = TourTargets.SETTINGS_CORE,
         ) { onOpen(SettingsPage.Vpn) })
         add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
             key = "dns",
@@ -869,7 +850,6 @@ private fun BentoRoot(
             summary = if (live) dnsLive else stringResource(Res.string.summary_dns_protocols),
             art = SettingsArts.Dns,
             keywords = listOf(stringResource(Res.string.dns_override), "DNS", "DoH", "DoT"),
-            tourKey = TourTargets.SETTINGS_TUNNELS,
         ) { onOpen(SettingsPage.DnsProtocols) })
         add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
             key = "routing",
@@ -877,7 +857,6 @@ private fun BentoRoot(
             summary = if (live) stringResource(Res.string.bento_live_rules, ruleCount) else stringResource(Res.string.routing_subtitle),
             art = SettingsArts.Routing,
             keywords = listOf("geoip", "geosite"),
-            tourKey = TourTargets.SETTINGS_ROUTING,
         ) { onOpen(SettingsPage.Routing) })
         add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
             key = "tor",
@@ -957,7 +936,6 @@ private fun BentoRoot(
             title = stringResource(Res.string.map_title),
             summary = stringResource(Res.string.map_settings_sub),
             art = SettingsArts.Map,
-            tourKey = TourTargets.SETTINGS_TOOLS,
         ) { onOpen(SettingsPage.Map) })
         add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
             key = "mux",
@@ -1017,7 +995,6 @@ private fun BentoRoot(
             title = stringResource(Res.string.support_title),
             summary = stringResource(Res.string.support_subtitle),
             art = SettingsArts.Support,
-            tourKey = TourTargets.SETTINGS_SUPPORT,
         ) { onOpen(SettingsPage.Support) })
         if (hasAi) {
             add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
@@ -1026,14 +1003,6 @@ private fun BentoRoot(
                 summary = stringResource(Res.string.ai_subtitle),
                 art = SettingsArts.Ai,
             ) { onOpen(SettingsPage.Ai) })
-        }
-        if (onReplayTour != null) {
-            add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
-                key = "tour",
-                title = stringResource(Res.string.tour_replay_title),
-                summary = stringResource(Res.string.tour_replay_subtitle),
-                art = SettingsArts.Tour,
-            ) { onReplayTour() })
         }
         if (onReplaySetup != null) {
             add(dev.cluvex.zedsecure.ui.bento.BentoHubEntry(
@@ -1071,7 +1040,6 @@ private fun BentoRoot(
             title = stringResource(Res.string.settings_about),
             summary = AppInfo.versionName,
             art = SettingsArts.About,
-            tourKey = TourTargets.SETTINGS_ABOUT,
         ) { onAbout() })
     }
     dev.cluvex.zedsecure.ui.bento.BentoHub(

@@ -107,11 +107,20 @@ fun GlassConnectButton(
                     Modifier.glassChrome(c, shape)
                 } else {
                     Modifier
-                        .shadow(14.dp, shape, clip = false, ambientColor = c.tint.copy(alpha = 0.5f), spotColor = c.tint.copy(alpha = 0.5f))
+                        .shadow(14.dp, shape, clip = false, ambientColor = c.neonTeal.copy(alpha = 0.45f), spotColor = c.neonViolet.copy(alpha = 0.5f))
                         .clip(shape)
-                        .background(if (busy) c.tint.copy(alpha = 0.72f) else c.tint)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    c.neonTeal.copy(alpha = if (busy) 0.55f else 0.9f),
+                                    c.neonViolet.copy(alpha = if (busy) 0.6f else 0.95f),
+                                ),
+                            ),
+                        )
                         .background(Brush.verticalGradient(0f to Color.White.copy(alpha = if (busy) 0.18f else 0.26f), 0.52f to Color.Transparent))
+                        .glassFacets(shape, c, intensity = 0.9f)
                         .glassHighlight(shape, Color.White.copy(alpha = 0.55f))
+                        .glassRim(shape, c, 1.2.dp)
                 },
             )
             .clickable(source, null, role = Role.Button, onClick = onClick),
@@ -154,7 +163,10 @@ fun GlassVpnCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(42.dp).clip(CircleShape).background(iconBg), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(42.dp).clip(CircleShape).background(iconBg).glassRim(CircleShape, c, 1.2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(GlassIcons.Shield, contentDescription = null, tint = if (on) Color.White else c.label, modifier = Modifier.size(22.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -241,7 +253,10 @@ fun GlassSlideControl(
                 .size(knob)
                 .shadow(6.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(Brush.linearGradient(listOf(Color(0xFF0E2A33), Color(0xFF1B1040))))
+                .glassFacets(CircleShape, c, intensity = 0.9f)
+                .glassHighlight(CircleShape, Color.White.copy(alpha = 0.6f))
+                .glassRim(CircleShape, c, 1.2.dp)
                 .pointerInput(on, travel, rtl) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
@@ -266,7 +281,7 @@ fun GlassSlideControl(
                 .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { onToggle() },
             contentAlignment = Alignment.Center,
         ) {
-            GlassZMark(if (on) Color(0xFFB06CFF) else c.tint, Modifier.size(30.dp))
+            GlassZMark(if (on) c.neonViolet else c.neonTeal, Modifier.size(30.dp))
         }
     }
 }

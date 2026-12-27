@@ -42,6 +42,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val VEXA_URL = "https://github.com/mosi-g/Vexa"
+private const val BASE_URL = "https://github.com/CluvexStudio/ZedSecure"
 
 @Composable
 internal fun AboutPage(contentPadding: PaddingValues, modifier: Modifier) {
@@ -59,8 +60,12 @@ internal fun AboutPage(contentPadding: PaddingValues, modifier: Modifier) {
                 subtitle = "github.com/mosi-g/Vexa",
                 art = SettingsArts.GitHub,
             ) { platform.openUri(VEXA_URL) }
+            SettingsMenuRow(
+                title = "Base app: ZedSecure on GitHub",
+                subtitle = "github.com/CluvexStudio/ZedSecure",
+                art = SettingsArts.GitHub,
+            ) { platform.openUri(BASE_URL) }
         }
-        AboutFootnote("The base app is ZedSecure — github.com/CluvexStudio/ZedSecure")
     }
 }
 
@@ -92,7 +97,7 @@ private fun GlassHero(name: String, version: String) {
         Box(
             Modifier
                 .size(96.dp)
-                .shadow(14.dp, tile, clip = false, ambientColor = Color(0xFF6366F1).copy(alpha = 0.5f), spotColor = Color(0xFF6366F1).copy(alpha = 0.5f))
+                .shadow(14.dp, tile, clip = false, ambientColor = c.neonTeal.copy(alpha = 0.45f), spotColor = c.neonViolet.copy(alpha = 0.5f))
                 .clip(tile)
                 .background(
                     Brush.verticalGradient(

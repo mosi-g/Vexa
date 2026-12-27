@@ -33,7 +33,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -100,7 +102,23 @@ fun GlassServerRow(
                 } else {
                     Modifier
                         .clip(shape)
-                        .background(c.cell)
+                        .background(
+                            glassFillBrush(
+                                if (active) lerp(c.cell, c.neonTeal.copy(alpha = c.cell.alpha), 0.16f) else c.cell,
+                                c,
+                            ),
+                        )
+                        .glassFacets(shape, c, intensity = 0.55f)
+                        .drawBehind {
+                            // Outer neon rim of the grouped card, segment by segment:
+                            // teal start edge, violet end edge, gradient top/bottom caps.
+                            val wdt = 1.2.dp.toPx()
+                            drawLine(c.neonTeal.copy(alpha = 0.85f), Offset(wdt / 2, 0f), Offset(wdt / 2, size.height), wdt)
+                            drawLine(c.neonViolet.copy(alpha = 0.85f), Offset(size.width - wdt / 2, 0f), Offset(size.width - wdt / 2, size.height), wdt)
+                            val cap = Brush.horizontalGradient(listOf(c.rimHi, c.neonViolet.copy(alpha = 0.6f), c.rimLo))
+                            if (position == 0) drawLine(cap, Offset(0f, wdt / 2), Offset(size.width, wdt / 2), wdt)
+                            if (last) drawLine(cap, Offset(0f, size.height - wdt / 2), Offset(size.width, size.height - wdt / 2), wdt)
+                        }
                         .then(if (position == 0 && c.translucent) Modifier.glassHighlight(shape, c.highlight) else Modifier)
                 },
             )
@@ -137,6 +155,15 @@ fun GlassServerRow(
                 if (selected) Icon(GlassIcons.CheckBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
             }
         }
+        if (!selecting) {
+            GlassStatusDot(
+                color = when {
+                    active -> c.neonGreen
+                    pingMs == null -> c.neonTeal.copy(alpha = 0.65f)
+                    else -> c.pingColor(pingMs)
+                },
+            )
+        }
         if (country != null) {
             BentoFlag(country, size = 30.dp, corner = 15.dp, container = c.fill2, content = c.label)
         }
@@ -164,14 +191,14 @@ fun GlassServerRow(
         if (pingMs != null) {
             Text(
                 if (pingMs > 0) ltrIsolate("%d ms".fmt(pingMs)) else stringResource(Res.string.glass_timeout),
-                style = GlassType.subhead(),
+                style = GlassType.subhead().copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
                 color = c.pingColor(pingMs),
                 maxLines = 1,
             )
         }
         Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
             if (active && !selecting) {
-                Icon(GlassIcons.Check, contentDescription = stringResource(Res.string.config_active), tint = c.tint, modifier = Modifier.size(19.dp))
+                Icon(GlassIcons.Check, contentDescription = stringResource(Res.string.config_active), tint = c.neonTeal, modifier = Modifier.size(19.dp))
             }
         }
         Box {
@@ -201,10 +228,11 @@ private fun MoreCircle(label: String, onClick: () -> Unit) {
     GlassToolIcon(icon = null, label = label, onClick = onClick) {
         Canvas(Modifier.size(22.dp)) {
             val stroke = 1.6.dp.toPx()
-            drawCircle(c.tint, radius = (size.minDimension - stroke) / 2f, style = Stroke(stroke))
+            drawCircle(c.neonViolet.copy(alpha = 0.35f), radius = (size.minDimension - stroke) / 2f, style = Stroke(stroke * 2.6f))
+            drawCircle(c.neonViolet, radius = (size.minDimension - stroke) / 2f, style = Stroke(stroke))
             val r = 1.5.dp.toPx()
             val gap = 4.5.dp.toPx()
-            for (i in -1..1) drawCircle(c.tint, radius = r, center = Offset(center.x + gap * i, center.y))
+            for (i in -1..1) drawCircle(c.neonViolet, radius = r, center = Offset(center.x + gap * i, center.y))
         }
     }
 }
@@ -225,7 +253,16 @@ fun GlassGroupChip(
         modifier
             .heightIn(min = 36.dp)
             .clip(shape)
-            .then(if (selected) Modifier.background(c.tint) else Modifier.glassModule(c, shape))
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(Brush.linearGradient(listOf(c.neonTeal.copy(alpha = 0.85f), c.neonViolet.copy(alpha = 0.9f))))
+                        .glassFacets(shape, c, intensity = 0.7f)
+                        .glassRim(shape, c, 1.2.dp)
+                } else {
+                    Modifier.glassModule(c, shape)
+                },
+            )
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = glassRowIndication(),
@@ -284,6 +321,7 @@ fun GlassProviderCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassStatusDot(color = if (expired || exhausted) c.red else c.neonTeal, size = 11.dp)
             Column(Modifier.weight(1f)) {
                 Text(
                     sub.title?.takeIf { it.isNotBlank() } ?: sub.name,
@@ -317,7 +355,13 @@ fun GlassProviderCard(
                         .fillMaxWidth(fraction.coerceAtLeast(0.02f))
                         .heightIn(min = 6.dp)
                         .clip(GlassShapes.capsule)
-                        .background(if (exhausted) c.red else c.tint),
+                        .background(
+                            if (exhausted) {
+                                Brush.horizontalGradient(listOf(c.red, c.red))
+                            } else {
+                                Brush.horizontalGradient(listOf(c.neonTeal, c.neonViolet))
+                            },
+                        ),
                 )
             }
         }
@@ -351,9 +395,28 @@ fun GlassProviderCard(
             sub.supportUrl?.let { stringResource(Res.string.subs_support) to it },
             sub.webPageUrl?.let { stringResource(Res.string.subs_website) to it },
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            links.forEach { (label, url) -> GlassChip(label, selected = false) { onOpenUrl(url) } }
-            GlassChip(stringResource(if (sub.isAccount) Res.string.account_check else Res.string.subs_title), selected = false, onClick = onAccountAction)
+        if (links.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                links.forEach { (label, url) -> GlassChip(label, selected = false) { onOpenUrl(url) } }
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .glassChrome(c, GlassShapes.capsule, elevated = false)
+                .clickable(remember { MutableInteractionSource() }, glassRowIndication(), role = Role.Button, onClick = onAccountAction)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(GlassIcons.Waveform, contentDescription = null, tint = c.neonTeal, modifier = Modifier.size(20.dp))
+            Text(
+                stringResource(if (sub.isAccount) Res.string.account_check else Res.string.subs_title),
+                style = GlassType.headline(),
+                color = c.label,
+                maxLines = 1,
+            )
         }
     }
 }

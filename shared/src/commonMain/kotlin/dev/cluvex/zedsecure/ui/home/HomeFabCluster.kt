@@ -31,8 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -106,7 +104,7 @@ fun HomeFabCluster(
                 verticalArrangement = Arrangement.spacedBy(FAB_GAP),
                 horizontalAlignment = Alignment.CenterHorizontally,
 
-                modifier = Modifier.tourTarget(TourTargets.HOME_TOOLS).pointerInput(maxWidthPx, maxY) {
+                modifier = Modifier.pointerInput(maxWidthPx, maxY) {
                     detectDragGestures(
                         onDragStart = {
                             rawX = restX

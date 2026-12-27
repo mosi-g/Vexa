@@ -128,7 +128,6 @@ private fun noirSettingsLook(key: String): NoirSettingsLook? {
         "mode" -> GlassIcons.Shield
         "monitor" -> GlassIcons.Waveform
         "ai" -> GlassIcons.Sparkles
-        "tour" -> GlassIcons.Compass
         "routing" -> GlassIcons.Routing
         "setup" -> GlassIcons.Wand
         "per-app" -> GlassIcons.Apps

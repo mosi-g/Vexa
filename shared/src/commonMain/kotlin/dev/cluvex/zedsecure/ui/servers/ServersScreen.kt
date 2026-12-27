@@ -97,8 +97,6 @@ import dev.cluvex.zedsecure.core.AutoSelect
 import dev.cluvex.zedsecure.domain.config.AutoSelectIds
 import dev.cluvex.zedsecure.domain.config.ConfigParseException
 import dev.cluvex.zedsecure.domain.config.VpnProfile
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import dev.cluvex.zedsecure.ui.glass.glassChrome
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.format.formatBytes
@@ -827,7 +825,7 @@ fun ServersScreen(
                                 icon = if (testing) dev.cluvex.zedsecure.ui.glass.GlassIcons.Stop else dev.cluvex.zedsecure.ui.glass.GlassIcons.Bolt,
                                 label = stringResource(if (testing) Res.string.ping_stop else Res.string.ping_test),
                                 onClick = { if (testing) PingCoordinator.cancel() else { pingMenu = true } },
-                                modifier = Modifier.tourTarget(TourTargets.SERVERS_PING),
+                                modifier = Modifier,
                             )
                             DropdownMenu(
                                 expanded = pingMenu,
@@ -842,14 +840,14 @@ fun ServersScreen(
                             icon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Plus,
                             label = stringResource(Res.string.servers_add),
                             onClick = { showAddSheet = true },
-                            modifier = Modifier.tourTarget(TourTargets.SERVERS_ADD),
+                            modifier = Modifier,
                         )
                         Box {
                             dev.cluvex.zedsecure.ui.glass.GlassToolIcon(
                                 icon = dev.cluvex.zedsecure.ui.glass.GlassIcons.More,
                                 label = stringResource(Res.string.servers_actions),
                                 onClick = { overflowOpen = true },
-                                modifier = Modifier.tourTarget(TourTargets.SERVERS_MORE),
+                                modifier = Modifier,
                             )
                             DropdownMenu(
                                 expanded = overflowOpen,
@@ -899,7 +897,7 @@ fun ServersScreen(
                                 Res.drawable.ic_speed,
                                 stringResource(Res.string.ping_test),
                                 { pingMenu = true },
-                                modifier = Modifier.tourTarget(TourTargets.SERVERS_PING),
+                                modifier = Modifier,
                             )
                         }
                         DropdownMenu(
@@ -916,7 +914,7 @@ fun ServersScreen(
                             Res.drawable.ic_more_vert,
                             stringResource(Res.string.servers_actions),
                             { overflowOpen = true },
-                            modifier = Modifier.tourTarget(TourTargets.SERVERS_MORE),
+                            modifier = Modifier,
                         )
                         DropdownMenu(
                             expanded = overflowOpen,
@@ -935,7 +933,7 @@ fun ServersScreen(
                         label = stringResource(Res.string.servers_add),
                         onClick = { showAddSheet = true },
                         onLongClick = { importFromClipboard() },
-                        modifier = Modifier.tourTarget(TourTargets.SERVERS_ADD),
+                        modifier = Modifier,
                     )
                 }
                 if (servers.isNotEmpty()) {
@@ -963,7 +961,7 @@ fun ServersScreen(
                     IconButton(
                         enabled = !testing,
                         onClick = { pingMenu = true },
-                        modifier = Modifier.tourTarget(TourTargets.SERVERS_PING),
+                        modifier = Modifier,
                     ) {
                         Icon(
                             painterResource(Res.drawable.ic_speed),
@@ -1012,7 +1010,7 @@ fun ServersScreen(
                 }
                 IconButton(
                     onClick = { showSubs = true },
-                    modifier = Modifier.tourTarget(TourTargets.SERVERS_SUBS),
+                    modifier = Modifier,
                 ) {
                     Icon(
                         painterResource(Res.drawable.ic_add_link),
@@ -1022,7 +1020,7 @@ fun ServersScreen(
                 Box {
                     IconButton(
                         onClick = { overflowOpen = true },
-                        modifier = Modifier.tourTarget(TourTargets.SERVERS_MORE),
+                        modifier = Modifier,
                     ) {
                         Icon(
                             painterResource(Res.drawable.ic_more_vert),
@@ -1072,7 +1070,7 @@ fun ServersScreen(
                             selected = false,
                             onClick = { showSubs = true },
                             leading = dev.cluvex.zedsecure.ui.glass.GlassIcons.Subscriptions,
-                            modifier = Modifier.tourTarget(TourTargets.SERVERS_SUBS),
+                            modifier = Modifier,
                         )
                     } else if (glass) {
                         dev.cluvex.zedsecure.ui.glass.GlassGroupChip(
@@ -1080,14 +1078,14 @@ fun ServersScreen(
                             count = null,
                             selected = false,
                             onClick = { showSubs = true },
-                            modifier = Modifier.tourTarget(TourTargets.SERVERS_SUBS),
+                            modifier = Modifier,
                         )
                     } else {
                         dev.cluvex.zedsecure.ui.bento.BentoChip(
                             label = stringResource(Res.string.subs_title),
                             selected = false,
                             onClick = { showSubs = true },
-                            modifier = Modifier.tourTarget(TourTargets.SERVERS_SUBS),
+                            modifier = Modifier,
                         )
                     }
                 }
@@ -1103,7 +1101,7 @@ fun ServersScreen(
                     state = groupRow,
                     contentPadding = PaddingValues(horizontal = if (noir) 16.dp else 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().tourTarget(TourTargets.SERVERS_GROUPS)
+                    modifier = Modifier.fillMaxWidth()
                         .mouseDragScroll(groupRow)
                         .mouseWheelScroll(groupRow),
                 ) {
@@ -1135,7 +1133,7 @@ fun ServersScreen(
                                     selected = false,
                                     onClick = { showSubs = true },
                                     leading = dev.cluvex.zedsecure.ui.glass.GlassIcons.Subscriptions,
-                                    modifier = Modifier.tourTarget(TourTargets.SERVERS_SUBS),
+                                    modifier = Modifier,
                                 )
                             } else if (glass) {
                                 dev.cluvex.zedsecure.ui.glass.GlassGroupChip(
@@ -1143,14 +1141,14 @@ fun ServersScreen(
                                     count = null,
                                     selected = false,
                                     onClick = { showSubs = true },
-                                    modifier = Modifier.tourTarget(TourTargets.SERVERS_SUBS),
+                                    modifier = Modifier,
                                 )
                             } else {
                                 dev.cluvex.zedsecure.ui.bento.BentoChip(
                                     label = stringResource(Res.string.subs_title),
                                     selected = false,
                                     onClick = { showSubs = true },
-                                    modifier = Modifier.tourTarget(TourTargets.SERVERS_SUBS),
+                                    modifier = Modifier,
                                 )
                             }
                         }
@@ -1372,7 +1370,7 @@ fun ServersScreen(
                         }
                     }
                     val onPingReal: () -> Unit = {
-                        if (profile.isLantern || profile.isRakhsh) {
+                        if (profile.isLantern || profile.isRakhsh || profile.isFirefox) {
                             // No Xray config to real-delay through; the
                             // coordinator uses radiance's measured round trip.
                             PingCoordinator.start(
@@ -1669,7 +1667,7 @@ fun ServersScreen(
                                         )
                                         .then(if (twoColumns && !noir) Modifier.fillMaxHeight() else Modifier)
 
-                                        .then(if (position == 0) Modifier.tourTarget(TourTargets.SERVER_CARD) else Modifier)
+                                        .then(if (position == 0) Modifier else Modifier)
                                         .then(
 
                                             if (selecting || needle.isNotEmpty()) Modifier
@@ -1760,7 +1758,7 @@ fun ServersScreen(
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .size(56.dp)
-                    .tourTarget(TourTargets.SERVERS_ADD)
+                    
                     .combinedClickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = androidx.compose.material3.ripple(),

@@ -106,8 +106,6 @@ import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.format.formatBytes
 import dev.cluvex.zedsecure.ui.format.ltrIsolate
 import dev.cluvex.zedsecure.ui.glass.GlassIcons
-import dev.cluvex.zedsecure.ui.onboarding.TourTargets
-import dev.cluvex.zedsecure.ui.onboarding.tourTarget
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import dev.cluvex.zedsecure.ui.platform.onSecondaryClick
@@ -226,7 +224,7 @@ fun NoirServersTopBar(
                     label = stringResource(if (testing) Res.string.ping_stop else Res.string.ping_test),
                     onClick = onPing,
                     tint = if (testing) c.accent else c.text,
-                    modifier = Modifier.tourTarget(TourTargets.SERVERS_PING),
+                    modifier = Modifier,
                 )
                 DropdownMenu(
                     expanded = pingMenuOpen,
@@ -241,7 +239,7 @@ fun NoirServersTopBar(
                     icon = GlassIcons.More,
                     label = stringResource(Res.string.servers_actions),
                     onClick = onMore,
-                    modifier = Modifier.tourTarget(TourTargets.SERVERS_MORE),
+                    modifier = Modifier,
                 )
                 DropdownMenu(
                     expanded = moreMenuOpen,
@@ -262,7 +260,7 @@ fun NoirServersTopBar(
                 tint = c.onAccent,
                 container = c.accent,
                 outline = null,
-                modifier = Modifier.tourTarget(TourTargets.SERVERS_ADD),
+                modifier = Modifier,
             )
         }
         Row(
