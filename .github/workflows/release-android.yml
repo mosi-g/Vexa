@@ -74,16 +74,16 @@ jobs:
           for abi in arm64-v8a; do
             src="app/build/outputs/apk/release/app-$abi-release.apk"
             [ -f "$src" ] || { echo "::error::$src was not built"; exit 1; }
-            cp "$src" "dist/ZedSecure+-$V-$abi.apk"
+            cp "$src" "dist/Vexa-$V-$abi.apk"
           done
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          for apk in "dist/ZedSecure+-$V-"*.apk; do
+          for apk in "dist/Vexa-$V-"*.apk; do
             "$BT/apksigner" verify "$apk"
             a=$("$BT/apksigner" verify --print-certs "$apk" | grep -m1 'SHA-256' | awk '{print $NF}')
-            b=$("$BT/apksigner" verify --print-certs "dist/ZedSecure+-$V-arm64-v8a.apk" | grep -m1 'SHA-256' | awk '{print $NF}')
+            b=$("$BT/apksigner" verify --print-certs "dist/Vexa-$V-arm64-v8a.apk" | grep -m1 'SHA-256' | awk '{print $NF}')
             [ "$a" = "$b" ] || { echo "::error::$apk is signed with a different key"; exit 1; }
           done
-          ( cd dist && sha256sum "ZedSecure+-$V-"*.apk > SHA256SUMS-android.txt )
+          ( cd dist && sha256sum "Vexa-$V-"*.apk > SHA256SUMS-android.txt )
           ls -l dist
 
       - name: Forget the key
@@ -98,7 +98,7 @@ jobs:
           set -e
           TAG="v$V"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ZedSecure+ $V" \
-              --notes "Fork of [CluvexStudio/ZedSecure](https://github.com/CluvexStudio/ZedSecure) with the [PattNG](https://github.com/patterniha/PattNG) core and \`pattng\` optimizations added."
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Vexa $V" \
+              --notes "Vexa $V — based on [ZedSecure](https://github.com/CluvexStudio/ZedSecure) by CluvexStudio (AGPL-3.0), with the [PattNG](https://github.com/patterniha/PattNG) core and \`pattng\` optimizations added. See README and NOTICE for full attribution."
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/* --clobber
