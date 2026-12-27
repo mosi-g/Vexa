@@ -119,8 +119,6 @@ object DesktopVpn {
         }
 
         when {
-            profile.sniSpoofSettings() != null ->
-                VpnManager.onError("SNI spoofing needs a rooted Android device; it is not available on desktop yet")
             profile.isLantern ->
                 VpnManager.onError("Lantern is not available on desktop yet")
             profile.isGeph ->

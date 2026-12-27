@@ -425,7 +425,6 @@ fun ServersScreen(
     var showIkev2 by remember { mutableStateOf(false) }
     var showWsTunnel by remember { mutableStateOf(false) }
     var showSsh by remember { mutableStateOf(false) }
-    var showSniSpoof by remember { mutableStateOf(false) }
     var showProxyChain by remember { mutableStateOf(false) }
     var showCrossChain by remember { mutableStateOf(false) }
     var showWarp by remember { mutableStateOf(false) }
@@ -471,10 +470,6 @@ fun ServersScreen(
             !it.isSingBoxConfig
     }
 
-    val spoofCandidates = servers.filter {
-        it.rawPayload() != null && !it.isManagedTunnel && !it.isProxyChain &&
-            !it.isCrossChain && !it.isSniSpoof && !it.isIkev2
-    }
     val crossCarriers = servers.filter { it.canCarryChain && !it.isCrossChain }
     val crossExits = servers.filter { it.canDialThroughProxy && !it.isCrossChain }
 
@@ -1923,10 +1918,6 @@ fun ServersScreen(
                 showAddSheet = false
                 showWarp = true
             },
-            onSniSpoof = {
-                showAddSheet = false
-                showSniSpoof = true
-            },
             onProxyChain = {
                 showAddSheet = false
                 showProxyChain = true
@@ -2088,17 +2079,6 @@ fun ServersScreen(
         )
     }
 
-    if (showSniSpoof) {
-        SniSpoofSheet(
-            candidates = spoofCandidates,
-            onDismiss = { showSniSpoof = false },
-            onSave = { name, settings ->
-                showSniSpoof = false
-                repository.addSniSpoof(settings, name)
-                onServerActivated()
-            },
-        )
-    }
 
     if (showProxyChain) {
         ProxyChainSheet(
@@ -2613,19 +2593,6 @@ fun ServersScreen(
                     onDismiss = { editTarget = null },
                     onSave = { name, settings ->
                         repository.addIkev2(settings, name, id = target.id)
-                        toastRes(Res.string.saved)
-                        editTarget = null
-                    },
-                )
-            }
-            target.isSniSpoof -> {
-                SniSpoofSheet(
-                    candidates = spoofCandidates,
-                    initial = target.sniSpoofSettings(),
-                    initialName = target.name,
-                    onDismiss = { editTarget = null },
-                    onSave = { name, settings ->
-                        repository.addSniSpoof(settings, name, id = target.id)
                         toastRes(Res.string.saved)
                         editTarget = null
                     },
@@ -3186,7 +3153,6 @@ private fun AddServerSheet(
     onTor: () -> Unit,
     onSsh: () -> Unit,
     onWarp: () -> Unit,
-    onSniSpoof: () -> Unit,
     onProxyChain: () -> Unit,
     onCrossChain: () -> Unit,
     onSubscription: () -> Unit,
@@ -3202,7 +3168,7 @@ private fun AddServerSheet(
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
             onGeph = onGeph, onAmnezia = onAmnezia, onResidential = onResidential,
             onFirefox = onFirefox, onHideMe = onHideMe,
@@ -3213,7 +3179,7 @@ private fun AddServerSheet(
         GlassAddServerSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
             onGeph = onGeph, onAmnezia = onAmnezia, onResidential = onResidential,
             onFirefox = onFirefox, onHideMe = onHideMe,
@@ -3256,7 +3222,6 @@ private fun AddServerSheet(
             Option(Res.drawable.ic_bolt, Res.string.psiphon_add_title, onPsiphon, free = true)
             Option(Res.drawable.ic_lock, Res.string.tor_add_title, onTor, free = true)
             Option(Res.drawable.ic_speed, Res.string.ssh_add_title, onSsh)
-            if (LocalPlatform.current.supportsSniSpoof) Option(Res.drawable.ic_bolt, Res.string.snispoof_add_title, onSniSpoof)
 
             OptionGroup(Res.string.add_group_dns)
             Option(Res.drawable.ic_public, Res.string.dns_add_doh, onClick = { onDnsTunnel("doh", "doh") })
@@ -3301,7 +3266,6 @@ private fun GlassAddServerSheet(
     onTor: () -> Unit,
     onSsh: () -> Unit,
     onWarp: () -> Unit,
-    onSniSpoof: () -> Unit,
     onProxyChain: () -> Unit,
     onCrossChain: () -> Unit,
     onSubscription: () -> Unit,
@@ -3487,9 +3451,6 @@ private fun GlassAddServerSheet(
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.psiphon_add_title), ios.green(false), icons.Bolt, onPsiphon, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.tor_add_title), ios.purple(false), icons.Layers, onTor, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.ssh_add_title), ios.gray(false), icons.Code, onSsh)
-            if (platform.supportsSniSpoof) {
-                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.snispoof_add_title), ios.pink(false), icons.Wand, onSniSpoof)
-            }
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_dns)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_doh), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("doh", "doh") })

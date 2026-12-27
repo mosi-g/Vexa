@@ -318,7 +318,6 @@ class AppAiBridge(
         is ProfileSource.Ikev2 -> "ikev2"
         is ProfileSource.ProxyChain -> "chain"
         is ProfileSource.CrossChain -> "crosschain"
-        is ProfileSource.SniSpoof -> "snispoof"
         is ProfileSource.AutoSelect -> "autoselect"
         is ProfileSource.SingBox, is ProfileSource.SingBoxConfig -> "singbox"
         is ProfileSource.Aether -> "aether"

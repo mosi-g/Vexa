@@ -10,13 +10,13 @@ object DeepLinkParser {
     val SCHEMES: Set<String> = setOf(
         "zedsecure", "v2rayng", "hiddify", "sing-box", "clash", "clashmeta", "v2raytun", "streisand",
         "happ", "vless", "vmess", "trojan", "ss", "hysteria", "hysteria2", "hy2", "wireguard",
-        "wg", "awg", "socks", "socks5", "snispoof",
+        "wg", "awg", "socks", "socks5",
         "cottendns", "masterdns",
     )
 
     private val CONFIG_SCHEMES = setOf(
         "vless", "vmess", "trojan", "ss", "hysteria", "hysteria2", "hy2", "wireguard", "wg", "awg", "socks", "socks5",
-        "snispoof", "cottendns", "masterdns",
+        "cottendns", "masterdns",
     )
 
     private const val MAX_LENGTH = 64 * 1024
@@ -88,7 +88,7 @@ object DeepLinkParser {
     private fun configText(text: String): DeepLinkRequest? {
         val t = text.trim()
         val readable = ConfigParser.isSupportedLink(t) && !t.startsWith("http", ignoreCase = true) ||
-            SniSpoofLink.isSniSpoofLink(t) || ZedLink.isZedLink(t)
+            ZedLink.isZedLink(t)
         return if (readable) DeepLinkRequest.ConfigText(t) else null
     }
 
@@ -167,9 +167,6 @@ data class DeepLinkPreview(
             ZedLink.parse(text)?.let { payload ->
                 return DeepLinkPreview(payload.name.takeIf { it.isNotBlank() }, sourceLabel(payload.source))
             }
-            if (SniSpoofLink.isSniSpoofLink(text)) {
-                return DeepLinkPreview(SniSpoofLink.parse(text)?.first?.takeIf { it.isNotBlank() }, "SNI spoof")
-            }
             if (AetherLink.handles(text)) {
                 val aether = AetherLink.parse(text)
                 return DeepLinkPreview(aether?.first?.takeIf { it.isNotBlank() }, aether?.second?.label ?: "Aether")
@@ -218,7 +215,6 @@ data class DeepLinkPreview(
             is ProfileSource.Ikev2 -> "IKEv2"
             is ProfileSource.ProxyChain -> "Proxy chain"
             is ProfileSource.CrossChain -> "Cross chain"
-            is ProfileSource.SniSpoof -> "SNI spoof"
             is ProfileSource.AutoSelect -> "Auto-select"
             is ProfileSource.SingBox -> "sing-box"
             is ProfileSource.SingBoxConfig -> "sing-box config"

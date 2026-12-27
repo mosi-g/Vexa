@@ -744,12 +744,6 @@
     <string name="tor_bridges_ping">延迟</string>
     <string name="tor_bridges_unreachable">无法连接</string>
     <string name="tor_bridges_empty">此传输方式没有自带网桥。</string>
-    <string name="snispoof_add_title">添加 SNI 伪装 (需 Root)</string>
-    <string name="snispoof_root_warn">需要已 Root 的设备。此功能注入原始数据包（伪造 TLS ClientHello），必须 Root，未 Root 的手机无法使用。</string>
-    <string name="snispoof_link">底层配置（链接或完整 JSON）</string>
-    <string name="snispoof_fake_sni">伪造 SNI</string>
-    <string name="snispoof_clean_ip">干净/边缘 IP (可选)</string>
-    <string name="snispoof_needs_root">SNI 伪装需要已 Root 的设备 (Root 权限被拒绝)。</string>
     <string name="tor_advanced_group">高级 (反审查)</string>
     <string name="tor_fake_sni">伪造 SNI</string>
     <string name="tor_fake_sni_sum">让 Tor 的 TLS 模仿下方主机 (uTLS)</string>
@@ -1135,10 +1129,6 @@
     <string name="wg_obfuscate_enable">混淆</string>
     <string name="wg_obfuscate_keep">保持原样</string>
     <string name="wg_obfuscate_done">已为 %1$d 个配置启用混淆</string>
-    <string name="snispoof_pick_server">要包装的服务器</string>
-    <string name="snispoof_pick_hint">从你的服务器中选择</string>
-    <string name="snispoof_paste_instead">改为粘贴配置</string>
-    <string name="snispoof_use_picker">从我的服务器中选择</string>
     <string name="action_share_qr">以二维码分享</string>
     <string name="action_close">关闭</string>
     <string name="copied">已复制</string>

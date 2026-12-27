@@ -209,7 +209,6 @@ class StartPlanner(context: Context) {
         profile.ikev2Settings() != null -> VpnManager.KIND_IKEV2
         profile.isTor -> VpnManager.KIND_TOR
         profile.sshSettings() != null -> VpnManager.KIND_SSH
-        profile.sniSpoofSettings() != null -> VpnManager.KIND_SNISPOOF
         profile.isSingBoxConfig -> VpnManager.KIND_SINGBOX
         profile.isAether -> VpnManager.KIND_AETHER
         profile.isLantern -> VpnManager.KIND_LANTERN
@@ -233,19 +232,6 @@ class StartPlanner(context: Context) {
                 put("carrier", meta.route.carrier)
                 put("address", meta.route.address)
                 put("toml", meta.toml)
-            }.toString()
-        }
-        profile.sniSpoofSettings()?.let { sniSpoof ->
-            val geoReady = GeoAssetsRepository(appContext).allPresent()
-            val xray = profile.toXrayConfigJson(
-                settingsRepository.settings.value.buildOptions(geoReady, carrier),
-            )
-            return org.json.JSONObject().apply {
-                put("xray", org.json.JSONObject(xray))
-                put("sni", org.json.JSONObject().apply {
-                    put("fakeSni", sniSpoof.fakeSni)
-                    put("cleanIp", sniSpoof.cleanIp)
-                })
             }.toString()
         }
         if (profile.isTor) return "tor"

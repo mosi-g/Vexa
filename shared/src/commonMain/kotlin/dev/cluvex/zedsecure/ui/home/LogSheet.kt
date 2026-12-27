@@ -121,7 +121,6 @@ private fun sourceOfKind(kind: String?): LogSource? = when (kind) {
     VpnManager.KIND_SSH -> LogSource.Ssh
     VpnManager.KIND_OPENCONNECT -> LogSource.OpenConnect
     VpnManager.KIND_IKEV2 -> LogSource.Ikev2
-    VpnManager.KIND_SNISPOOF -> LogSource.SniSpoof
     VpnManager.KIND_AETHER -> LogSource.Aether
     else -> null
 }
@@ -138,7 +137,6 @@ private fun sourceName(source: LogSource): String = when (source) {
     LogSource.Ssh -> "SSH"
     LogSource.OpenConnect -> "OpenConnect"
     LogSource.Ikev2 -> "IKEv2"
-    LogSource.SniSpoof -> "SNI-Spoof"
     LogSource.Aether -> "Aether"
     LogSource.Tun -> "TUN"
     LogSource.App -> stringResource(Res.string.logs_source_app)
@@ -155,7 +153,6 @@ private fun sourceColor(source: LogSource, dark: Boolean): Color = when (source)
     LogSource.Ssh -> if (dark) Color(0xFFB0B0B5) else Color(0xFF636366)
     LogSource.OpenConnect -> if (dark) Color(0xFF0091FF) else Color(0xFF0071D6)
     LogSource.Ikev2 -> if (dark) Color(0xFF3CD3FE) else Color(0xFF0085B2)
-    LogSource.SniSpoof -> if (dark) Color(0xFFFF375F) else Color(0xFFD70040)
     LogSource.Aether -> if (dark) Color(0xFFF6821F) else Color(0xFFD46A0C)
     LogSource.Tun -> if (dark) Color(0xFFB78A66) else Color(0xFF8B6748)
     LogSource.App -> if (dark) Color(0xFF98989D) else Color(0xFF6E6E73)

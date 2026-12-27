@@ -67,19 +67,6 @@ License: Apache-2.0 (dual-licensed with LGPL-2.1; ZedSecure uses it under Apache
 The desktop build uses it on Windows to ask for administrator rights and to stop its engines
 cleanly, without PowerShell.
 
-SNI-Spoofing-Go
----------------
-Source: https://github.com/aleskxyz/SNI-Spoofing-Go
-Commit: f60734498c5dcdfd85705f4a682af5871d01895c (built unmodified)
-License: GPL-3.0
-
-Shipped as `libsnispoof.so` in `app/src/main/jniLibs/<abi>/`: a standalone executable the app runs
-as a separate root process (`su -c`) and talks to only over a local TCP port and its command line.
-It is not linked into the app. Built with
-`GOOS=android CGO_ENABLED=1 go build -trimpath -buildmode=pie -ldflags="-s -w"` against the NDK
-clang for each ABI, with 16 KB page alignment. The corresponding source is the commit above; the
-full license text is in that repository's LICENSE file.
-
 Hidden space sim
 ----------------
 The easter egg in `ui/easteregg/` is an original implementation, written for this app, of the

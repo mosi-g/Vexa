@@ -540,12 +540,6 @@
     <string name="tor_bridges_ping">Ping</string>
     <string name="tor_bridges_unreachable">Inaccesible</string>
     <string name="tor_bridges_empty">No hay puentes incluidos para este transporte.</string>
-    <string name="snispoof_add_title">Añadir suplantación de SNI (root)</string>
-    <string name="snispoof_root_warn">Requiere un dispositivo con root. Inyecta paquetes en bruto (un TLS ClientHello falso), lo que necesita root, así que no funciona en un teléfono sin root.</string>
-    <string name="snispoof_link">Enlace base (VLESS / Trojan)</string>
-    <string name="snispoof_fake_sni">SNI falso</string>
-    <string name="snispoof_clean_ip">IP limpia/edge (opcional)</string>
-    <string name="snispoof_needs_root">La suplantación de SNI necesita un dispositivo con root (se denegó el acceso root).</string>
     <string name="tor_advanced_group">Avanzado (anticensura)</string>
     <string name="tor_fake_sni">SNI falso</string>
     <string name="tor_fake_sni_sum">Hace que el TLS de Tor imite a los hosts de abajo (uTLS)</string>
@@ -619,8 +613,6 @@
     <string name="oc_cert_trust">Confiar y conectar</string>
     <string name="oc_cert_remember">No volver a preguntar para este servidor</string>
     <string name="dns_tunnel_unreachable">El túnel DNS se inició, pero no pasó tráfico. Prueba otro resolvedor o transporte.</string>
-    <string name="snispoof_no_traffic">La suplantación de SNI se inició, pero no pasó tráfico. Revisa el SNI falso y la IP limpia.</string>
-    <string name="snispoof_no_ack">El servidor edge nunca confirmó el paquete falso, así que se reiniciaron todas las conexiones. Esta red o esta IP limpia no permite la suplantación. Prueba otra IP limpia.</string>
     <string name="qr_scan_hint">Apunta la cámara a un código QR</string>
     <string name="qr_scan_chunk_progress">Parte %1$d de %2$d. Mantén la cámara quieta para leer el resto.</string>
     <string name="tile_label">ZedSecure VPN</string>
@@ -629,12 +621,10 @@
     <string name="engine_failed_ssh">No se pudo conectar por SSH</string>
     <string name="engine_failed_dnstunnel">No se pudo iniciar el túnel DNS</string>
     <string name="engine_failed_ssh_over_dns">No se pudo conectar por SSH sobre DNS</string>
-    <string name="engine_failed_snispoof">No se pudo iniciar la suplantación de SNI</string>
     <string name="engine_failed_tunnel">No se pudo iniciar el túnel</string>
     <string name="engine_singbox_failed">No se pudo iniciar sing-box</string>
     <string name="engine_missing_config">Falta la configuración</string>
     <string name="engine_no_interface">No se pudo crear la interfaz VPN</string>
-    <string name="engine_snispoof_no_outbound">Suplantación de SNI: la configuración no tiene salida de proxy</string>
     <string name="engine_invalid_config_ssh">La configuración SSH no es válida</string>
     <string name="engine_invalid_config_dnstunnel">La configuración del túnel DNS no es válida</string>
     <string name="engine_invalid_config_masterdns">La configuración de MasterDNS no es válida</string>

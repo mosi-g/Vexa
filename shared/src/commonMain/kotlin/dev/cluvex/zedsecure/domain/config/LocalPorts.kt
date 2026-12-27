@@ -5,7 +5,6 @@ object LocalPorts {
 
     const val XRAY_HTTP = 10809
 
-    const val SNI_SPOOF = 10811
 
     const val DESKTOP_METRICS = 10817
 
@@ -47,7 +46,7 @@ object LocalPorts {
     const val FIREFOX_HTTP = 10961
 
     fun isInternal(port: Int): Boolean =
-        port == XRAY_SOCKS || port == XRAY_HTTP || port == SNI_SPOOF || port == DESKTOP_METRICS ||
+        port == XRAY_SOCKS || port == XRAY_HTTP || port == DESKTOP_METRICS ||
             port == PSIPHON_SOCKS || port == PSIPHON_HTTP || port == TOR_SOCKS || port == CHAIN_CARRIER ||
             port in SSH..SSH_MAX || port in DNS_TUNNEL..DNS_TUNNEL_MAX ||
             port in MASTER_DNS..MASTER_DNS_MAX || port in SSH_OVER_DNS..SSH_OVER_DNS_MAX ||

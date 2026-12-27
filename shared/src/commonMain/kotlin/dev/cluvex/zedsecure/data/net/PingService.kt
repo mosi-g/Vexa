@@ -226,7 +226,7 @@ object PingService {
     // failed and the home screen showed a health fault ("connected, but
     // traffic is not getting through") on a working tunnel.
     fun runsXrayCore(kind: String?): Boolean =
-        kind == null || kind == VpnManager.KIND_XRAY || kind == VpnManager.KIND_SNISPOOF
+        kind == null || kind == VpnManager.KIND_XRAY
 
     suspend fun realDelayOfActiveConnection(
         url: String = NetworkInfoRepository.DELAY_TEST_URL,

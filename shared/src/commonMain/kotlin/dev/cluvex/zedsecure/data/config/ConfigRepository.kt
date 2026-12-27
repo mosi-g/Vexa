@@ -37,7 +37,6 @@ import dev.cluvex.zedsecure.domain.config.AutoSelectBuild
 import dev.cluvex.zedsecure.domain.config.AutoSelectIds
 import dev.cluvex.zedsecure.domain.config.AutoSelectTuning
 import dev.cluvex.zedsecure.domain.config.RuleGroup
-import dev.cluvex.zedsecure.domain.config.SniSpoofLink
 import dev.cluvex.zedsecure.domain.config.ZedLink
 import dev.cluvex.zedsecure.domain.config.ConfigParser
 import dev.cluvex.zedsecure.domain.config.AwgConfig
@@ -157,12 +156,6 @@ class ConfigRepository(private val store: KeyValueStore) {
 
         if (ZedLink.isZedLink(trimmed)) return@runCatching importZedLink(trimmed)
 
-        if (SniSpoofLink.isSniSpoofLink(trimmed)) {
-            val (nm, prof) = SniSpoofLink.parse(trimmed)
-                ?: throw IllegalArgumentException("invalid snispoof:// link")
-            addSniSpoof(prof, nm)
-            return@runCatching 1
-        }
 
         if (SsdLink.isSsdLink(trimmed)) {
             val links = SsdLink.parse(trimmed)
@@ -1127,28 +1120,6 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     fun lastAutoSelectPick(autoId: String): String? = store.getString(KEY_AUTO_PICK + autoId)
 
-    fun addSniSpoof(
-        settings: dev.cluvex.zedsecure.domain.config.SniSpoofProfile,
-        name: String,
-        id: String? = null,
-    ): VpnProfile {
-        val existing = id?.let { profile(it) }
-        val profile = VpnProfile.fromSniSpoof(
-            settings = settings,
-            id = existing?.id ?: newId(),
-            addedAt = existing?.addedAt ?: currentTimeMillis(),
-            name = name,
-        ).let { carryOver(existing, it) }
-
-        _profiles.value = if (existing != null) {
-            _profiles.value.map { if (it.id == profile.id) profile else it }
-        } else {
-            listOf(profile) + _profiles.value
-        }
-        persistProfiles()
-        if (_activeId.value == null) setActive(profile.id)
-        return profile
-    }
 
     fun addSsh(settings: dev.cluvex.zedsecure.domain.config.SshProfile, name: String): VpnProfile {
         val profile = VpnProfile.fromSsh(
@@ -3381,8 +3352,6 @@ class ConfigRepository(private val store: KeyValueStore) {
             ?.let { if (it == LEGACY_SING_BOX_UA) SING_BOX_UA else it }
             ?: DEFAULT_UA
 
-    fun createLockedZsx(request: ZsxSealRequest): ByteArray = ZsxCrypto.seal(request)
-
     fun lockedRequests(chosen: List<VpnProfile>, form: ZsxSealRequest, combine: Boolean): List<Pair<ZsxSealRequest, String>> {
         val members = if (combine) autoMembersOf(chosen) else emptyList()
         val group = if (members.size > 1) {
@@ -3401,45 +3370,6 @@ class ConfigRepository(private val store: KeyValueStore) {
             val fileName = if (chosen.size > 1) "${index + 1}_$base" else base
             form.copy(configPayload = payload, nameEn = name, nameFa = name) to fileName
         }
-    }
-
-    fun peekLocked(bytes: ByteArray): ZsxMetadata = ZsxCrypto.peek(bytes)
-
-    fun importLocked(bytes: ByteArray, password: String?): Result<VpnProfile> = runCatching {
-        val meta = ZsxCrypto.peek(bytes)
-        if (meta.isExpired) throw ZsxExpiredException()
-        val payload = ZsxCrypto.open(bytes, password)
-        val resealed = ZsxCrypto.seal(
-            ZsxSealRequest(
-                configPayload = payload,
-                nameEn = meta.nameEn,
-                nameFa = meta.nameFa,
-                note = meta.note,
-                expiresAt = meta.expiresAt,
-                password = null,
-            ),
-        )
-        val name = meta.nameEn.ifBlank { meta.nameFa }.ifBlank { "Locked config" }
-        val profile = VpnProfile(
-            id = newId(),
-            name = name,
-            protocol = "LOCKED",
-            address = "•••",
-            port = 0,
-            transportLabel = "Locked · .zsx",
-            source = ProfileSource.Sealed(Base64.encode(resealed)),
-            addedAt = currentTimeMillis(),
-            isLocked = true,
-            note = meta.note.takeIf { it.isNotBlank() },
-        )
-        when (VpnProfile.sourceOfPayload(payload) ?: throw ConfigParseException("This locked config holds a format ZedSecure cannot run")) {
-            is ProfileSource.Link, is ProfileSource.RawJson, is ProfileSource.SingBox -> profile.toXrayConfigJson()
-            else -> Unit
-        }
-        _profiles.value = _profiles.value + profile
-        persistProfiles()
-        if (_activeId.value == null) setActive(profile.id)
-        profile
     }
 
     private fun persistProfiles() {

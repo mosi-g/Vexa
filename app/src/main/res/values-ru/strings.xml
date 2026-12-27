@@ -65,8 +65,6 @@
     <string name="tor_add_title">Добавить Tor</string>
     <string name="tor_added">Tor добавлен</string>
     <string name="ssh_add_title">Добавить SSH-туннель</string>
-    <string name="snispoof_add_title">Добавить SNI-спуфинг (root)</string>
-    <string name="snispoof_root_warn">Нужно устройство с root. Функция внедряет сырые пакеты (поддельный TLS ClientHello), для этого нужен root, поэтому без root она не работает.</string>
     <string name="subs_add">Добавить подписку</string>
 
     <string name="logs_title">Журнал</string>
@@ -137,8 +135,6 @@
     <string name="oc_cert_trust">Доверять и подключиться</string>
     <string name="oc_cert_remember">Больше не спрашивать для этого сервера</string>
     <string name="dns_tunnel_unreachable">DNS-туннель запустился, но трафик не пошёл. Попробуйте другой резолвер или транспорт.</string>
-    <string name="snispoof_no_traffic">SNI spoof запустился, но трафик не пошёл. Проверьте фейковый SNI и чистый IP.</string>
-    <string name="snispoof_no_ack">Пограничный сервер не подтвердил поддельный пакет, и все соединения сбрасывались. Эта сеть или этот clean IP не подходят. Попробуйте другой clean IP.</string>
     <string name="qr_scan_hint">Наведите камеру на QR-код</string>
     <string name="qr_scan_chunk_progress">Часть %1$d из %2$d. Держите камеру ровно.</string>
     <string name="tile_label">ZedSecure VPN</string>
@@ -147,12 +143,10 @@
     <string name="engine_failed_ssh">Не удалось подключиться по SSH</string>
     <string name="engine_failed_dnstunnel">DNS-туннель не запустился</string>
     <string name="engine_failed_ssh_over_dns">Не удалось подключиться по SSH через DNS</string>
-    <string name="engine_failed_snispoof">SNI spoof не запустился</string>
     <string name="engine_failed_tunnel">Туннель не запустился</string>
     <string name="engine_singbox_failed">Не удалось запустить sing-box</string>
     <string name="engine_missing_config">Конфигурация отсутствует</string>
     <string name="engine_no_interface">Не удалось создать VPN-интерфейс</string>
-    <string name="engine_snispoof_no_outbound">SNI spoof: в конфиге нет прокси-выхода</string>
     <string name="engine_invalid_config_ssh">Неверная конфигурация SSH</string>
     <string name="engine_invalid_config_dnstunnel">Неверная конфигурация DNS-туннеля</string>
     <string name="engine_invalid_config_masterdns">Неверная конфигурация MasterDNS</string>

@@ -60,10 +60,6 @@ sealed interface ProfileSource {
     data class Ssh(val settings: SshProfile) : ProfileSource
 
     @Serializable
-    @SerialName("sni_spoof")
-    data class SniSpoof(val settings: SniSpoofProfile) : ProfileSource
-
-    @Serializable
     @SerialName("master_dns")
     data class MasterDns(val settings: MasterDnsProfile) : ProfileSource
 
@@ -180,8 +176,6 @@ data class VpnProfile(
 
     val isSsh: Boolean get() = source is ProfileSource.Ssh
 
-    val isSniSpoof: Boolean get() = source is ProfileSource.SniSpoof
-
     val isOpenConnect: Boolean get() = source is ProfileSource.OpenConnect
 
     val isIkev2: Boolean get() = source is ProfileSource.Ikev2
@@ -251,10 +245,8 @@ data class VpnProfile(
 
     fun sshSettings(): SshProfile? = (source as? ProfileSource.Ssh)?.settings
 
-    fun sniSpoofSettings(): SniSpoofProfile? = (source as? ProfileSource.SniSpoof)?.settings
-
     val isManagedTunnel: Boolean
-        get() = isPsiphon || isDnsTunnel || isMasterDns || isTor || isLantern || isSsh || isSniSpoof ||
+        get() = isPsiphon || isDnsTunnel || isMasterDns || isTor || isLantern || isSsh ||
             isOpenConnect || isSystemIkev2 || isCrossChain || isSingBoxConfig || isAether ||
             isGeph || isResidential || isFirefox || isHideMe
 
@@ -272,8 +264,6 @@ data class VpnProfile(
         get() = when {
             // normalizeRawJson keeps the config's own routing verbatim.
             isCustom -> "raw JSON"
-            sniSpoofSettings()?.let { CustomConfig.looksLikeCustomJson(it.link) } == true ->
-                "raw JSON (SNI spoof)"
             // Native sing-box config: prepareForDevice only patches
             // inbounds/device options, no global rules are merged in.
             isSingBoxConfig -> "sing-box"
@@ -379,7 +369,6 @@ data class VpnProfile(
         is ProfileSource.Lantern -> ZedLink.build(name, src)
         is ProfileSource.Ssh -> ZedLink.build(name, src)
 
-        is ProfileSource.SniSpoof -> SniSpoofLink.build(src.settings, name)
         is ProfileSource.MasterDns -> ZedLink.build(name, src)
         is ProfileSource.OpenConnect -> ZedLink.build(name, src)
         is ProfileSource.Ikev2 -> ZedLink.build(name, src)
@@ -481,20 +470,6 @@ data class VpnProfile(
             forSpeedtest = forSpeedtest,
         )
 
-        is ProfileSource.SniSpoof -> if (CustomConfig.looksLikeCustomJson(src.settings.link)) {
-            XrayJsonBuilder.normalizeRawJson(
-                src.settings.link,
-                forSpeedtest = forSpeedtest,
-                geoAssetsAvailable = options.geoAssetsAvailable,
-                options = options,
-            )
-        } else {
-            XrayJsonBuilder.build(
-                ConfigParser.parse(src.settings.link),
-                options = options,
-                forSpeedtest = forSpeedtest,
-            )
-        }
     }
 
     companion object {
@@ -751,25 +726,6 @@ data class VpnProfile(
         fun crossChainLabel(innerName: String, outerName: String): String =
             if (innerName.isNotBlank() && outerName.isNotBlank()) "$outerName \u2192 $innerName" else "Cross chain"
 
-        fun fromSniSpoof(settings: SniSpoofProfile, id: String, addedAt: Long, name: String): VpnProfile {
-            val custom = CustomConfig.looksLikeCustomJson(settings.link)
-            val info = if (custom) CustomConfig.inspect(settings.link) else null
-            val parsed =
-                if (custom) null else runCatching { ConfigParser.parse(settings.link) }.getOrNull()
-            return VpnProfile(
-                id = id,
-                name = name.ifBlank {
-                    (info?.remarks ?: parsed?.remark)?.ifBlank { null } ?: "SNI spoof"
-                },
-                protocol = "SNI-SPOOF",
-
-                address = info?.address ?: parsed?.address ?: "sni-spoof",
-                port = info?.port ?: parsed?.port ?: 0,
-                transportLabel = "SNI spoof",
-                source = ProfileSource.SniSpoof(settings),
-                addedAt = addedAt,
-            )
-        }
 
         fun fromSsh(settings: SshProfile, id: String, addedAt: Long, name: String): VpnProfile = VpnProfile(
             id = id,
@@ -885,7 +841,6 @@ data class VpnProfile(
             is ProfileSource.Ssh -> "SSH"
             is ProfileSource.OpenConnect -> "OpenConnect"
             is ProfileSource.Ikev2 -> if (src.settings.onSingBox) ENGINE_SINGBOX else "IKEv2"
-            is ProfileSource.SniSpoof -> "Xray · SNI"
             is ProfileSource.CrossChain -> ENGINE_CHAIN
             is ProfileSource.AutoSelect -> ENGINE_AUTO
             is ProfileSource.Sealed -> sealedEngineLabel(src.zsxBase64)
@@ -910,9 +865,6 @@ data class VpnProfile(
             if (text.isEmpty()) return null
             if (ZedLink.isZedLink(text)) {
                 return ZedLink.parse(text)?.source?.takeIf { ZedLink.handles(it) && it !is ProfileSource.ProxyChain && it !is ProfileSource.CrossChain }
-            }
-            if (SniSpoofLink.isSniSpoofLink(text)) {
-                return SniSpoofLink.parse(text)?.second?.let { ProfileSource.SniSpoof(it) }
             }
             if (AetherLink.handles(text)) return AetherLink.parse(text)?.second?.let { ProfileSource.Aether(it) }
             if (DnsTunnelLink.handles(text)) {

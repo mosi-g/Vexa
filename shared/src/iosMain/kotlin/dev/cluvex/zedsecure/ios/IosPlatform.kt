@@ -57,7 +57,6 @@ object IosPlatform : Platform {
 
     override val supportsQrScan: Boolean get() = true
 
-    override val supportsSniSpoof: Boolean get() = false
 
     override val choosesTunEngine: Boolean get() = false
 

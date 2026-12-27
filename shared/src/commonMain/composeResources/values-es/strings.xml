@@ -708,12 +708,6 @@
     <string name="tor_bridges_ping">Ping</string>
     <string name="tor_bridges_unreachable">Inaccesible</string>
     <string name="tor_bridges_empty">No hay puentes incluidos para este transporte.</string>
-    <string name="snispoof_add_title">Añadir suplantación de SNI (root)</string>
-    <string name="snispoof_root_warn">Requiere un dispositivo con root. Inyecta paquetes en bruto (un TLS ClientHello falso), lo que necesita root, así que no funciona en un teléfono sin root.</string>
-    <string name="snispoof_link">Configuración base (enlace o JSON completo)</string>
-    <string name="snispoof_fake_sni">SNI falso</string>
-    <string name="snispoof_clean_ip">IP limpia/de borde (opcional)</string>
-    <string name="snispoof_needs_root">La suplantación de SNI necesita un dispositivo con root (se denegó el acceso root).</string>
     <string name="tor_advanced_group">Avanzado (anticensura)</string>
     <string name="tor_fake_sni">SNI falso</string>
     <string name="tor_fake_sni_sum">Hace que el TLS de Tor imite a los hosts de abajo (uTLS)</string>
@@ -1090,10 +1084,6 @@
     <string name="wg_obfuscate_enable">Ofuscar</string>
     <string name="wg_obfuscate_keep">Dejar como está</string>
     <string name="wg_obfuscate_done">Ofuscación activada en %1$d configuración(es)</string>
-    <string name="snispoof_pick_server">Servidor para envolver</string>
-    <string name="snispoof_pick_hint">Elige uno de tus servidores</string>
-    <string name="snispoof_paste_instead">Pegar una configuración en su lugar</string>
-    <string name="snispoof_use_picker">Elegir de mis servidores</string>
     <string name="action_share_qr">Compartir como QR</string>
     <string name="action_close">Cerrar</string>
     <string name="copied">Copiado</string>

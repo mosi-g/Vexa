@@ -26,7 +26,6 @@ object ServerIdentity {
         is ProfileSource.RawJson -> json(src.json, REMARK_KEYS)
         is ProfileSource.SingBox -> src.link?.let(::link) ?: json(src.json, setOf("tag"))
         is ProfileSource.SingBoxConfig -> json(src.json, emptySet())
-        is ProfileSource.SniSpoof -> SniSpoofLink.build(src.settings, "")
         is ProfileSource.Aether -> AetherLink.build("", src.settings)
         is ProfileSource.Sealed,
         is ProfileSource.ProxyChain,

@@ -744,12 +744,6 @@
     <string name="tor_bridges_ping">Пинг</string>
     <string name="tor_bridges_unreachable">Недоступен</string>
     <string name="tor_bridges_empty">Нет встроенных мостов для этого транспорта.</string>
-    <string name="snispoof_add_title">Добавить SNI-спуфинг (root)</string>
-    <string name="snispoof_root_warn">Нужно устройство с root. Функция внедряет сырые пакеты (поддельный TLS ClientHello), для этого нужен root, поэтому без root она не работает.</string>
-    <string name="snispoof_link">Базовая конфигурация (ссылка или полный JSON)</string>
-    <string name="snispoof_fake_sni">Поддельный SNI</string>
-    <string name="snispoof_clean_ip">Чистый/пограничный IP (необязательно)</string>
-    <string name="snispoof_needs_root">Для SNI-спуфинга нужно устройство с root (в доступе root отказано).</string>
     <string name="tor_advanced_group">Дополнительно (обход цензуры)</string>
     <string name="tor_fake_sni">Поддельный SNI</string>
     <string name="tor_fake_sni_sum">Заставить TLS в Tor имитировать хосты ниже (uTLS)</string>
@@ -1135,10 +1129,6 @@
     <string name="wg_obfuscate_enable">Обфусцировать</string>
     <string name="wg_obfuscate_keep">Оставить как есть</string>
     <string name="wg_obfuscate_done">Обфускация включена для %1$d конфигов</string>
-    <string name="snispoof_pick_server">Сервер для обёртки</string>
-    <string name="snispoof_pick_hint">Выберите один из ваших серверов</string>
-    <string name="snispoof_paste_instead">Вставить конфиг вручную</string>
-    <string name="snispoof_use_picker">Выбрать из моих серверов</string>
     <string name="action_share_qr">Поделиться QR-кодом</string>
     <string name="action_close">Закрыть</string>
     <string name="copied">Скопировано</string>

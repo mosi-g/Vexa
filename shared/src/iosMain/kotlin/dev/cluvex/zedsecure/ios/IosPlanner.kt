@@ -91,9 +91,6 @@ internal object IosPlanner {
         AutoSelect.clearPrepared()
         val profile = chosen.unsealed()
         dev.cluvex.zedsecure.domain.config.ImportedListeners.report(profile)
-        if (profile.sniSpoofSettings() != null) {
-            throw UnsupportedOnIosException("SNI spoofing requires root and is not supported on iOS")
-        }
         // The Lantern core is an Android (arm64) child process; there is
         // no iOS build of it, so say so instead of falling through to Xray.
         if (profile.isLantern) {

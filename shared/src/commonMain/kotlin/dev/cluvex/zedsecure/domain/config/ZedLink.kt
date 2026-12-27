@@ -61,7 +61,6 @@ object ZedLink {
 
         is ProfileSource.Link,
         is ProfileSource.RawJson,
-        is ProfileSource.SniSpoof,
         is ProfileSource.Sealed,
 
         is ProfileSource.AutoSelect,

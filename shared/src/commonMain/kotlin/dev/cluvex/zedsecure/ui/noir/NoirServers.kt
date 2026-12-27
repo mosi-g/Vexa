@@ -893,7 +893,6 @@ fun NoirServersAddSheet(
     onTor: () -> Unit,
     onSsh: () -> Unit,
     onWarp: () -> Unit,
-    onSniSpoof: () -> Unit,
     onProxyChain: () -> Unit,
     onCrossChain: () -> Unit,
     onSubscription: () -> Unit,
@@ -1139,7 +1138,6 @@ fun NoirServersAddSheet(
                 add(NoirServersAddEntry(GlassIcons.Bolt, Res.string.psiphon_add_title, onPsiphon, free = true))
                 add(NoirServersAddEntry(GlassIcons.Layers, Res.string.tor_add_title, onTor, free = true))
                 add(NoirServersAddEntry(GlassIcons.Code, Res.string.ssh_add_title, onSsh))
-                if (platform.supportsSniSpoof) add(NoirServersAddEntry(GlassIcons.Wand, Res.string.snispoof_add_title, onSniSpoof))
             },
         )
         ServersAddGroup(

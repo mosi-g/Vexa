@@ -71,13 +71,10 @@ class ZedVpnService : VpnService() {
     private var firefox: FirefoxController? = null
     private var outerFirefox: FirefoxController? = null
     private var ssh: SshController? = null
-    private var sniSpoof: SniSpoofController? = null
     private var wsTunnel: WsTunnelController? = null
     @Volatile private var rakhshStarted = false
     private var rakhshConfigFile: java.io.File? = null
 
-    @Volatile
-    private var sniSpoofEdge: String? = null
     private var openConnect: OpenConnectController? = null
     private var singBox: SingBoxEngine? = null
 
@@ -316,10 +313,6 @@ class ZedVpnService : VpnService() {
 
         val bypassLan = shouldBypassLan(settings, configJson, kind)
 
-        val spoofBypassIp =
-            if (kind == VpnManager.KIND_SNISPOOF) sniSpoofEdgeIp(configJson) else null
-
-        sniSpoofEdge = spoofBypassIp
         val descriptor = try {
             Builder().apply {
                 setSession(remark.ifBlank { "ZedSecure" })
@@ -327,7 +320,7 @@ class ZedVpnService : VpnService() {
 
                 addAddress(iface.ipv4Router, 30)
                 if (settings.enableIpv6) addAddress(iface.ipv6Router, 126)
-                addLanAwareRoutes(bypassLan, settings.enableIpv6, excludeIp = spoofBypassIp)
+                addLanAwareRoutes(bypassLan, settings.enableIpv6)
                 applyAppRules(settings)
 
                 if (kind == VpnManager.KIND_XRAY) {
@@ -369,7 +362,6 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_MASTERDNS -> startMasterDns(configJson, descriptor, tunMtu, settings)
             VpnManager.KIND_TOR -> startTor(settings, descriptor, tunMtu)
             VpnManager.KIND_SSH -> startSsh(configJson, descriptor, tunMtu, settings)
-            VpnManager.KIND_SNISPOOF -> startSniSpoof(configJson, socksPort, descriptor, tunMtu)
             VpnManager.KIND_CROSS_CHAIN -> startCrossChain(configJson, descriptor, tunMtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, descriptor, tunMtu)
             VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu, lanternTagOf(configJson))
@@ -412,92 +404,9 @@ class ZedVpnService : VpnService() {
         }
     }
 
-    private fun startSniSpoof(configJson: String, socksPort: Int, descriptor: ParcelFileDescriptor, tunMtu: Int) {
-        scope.launch {
-            try {
-                val wrapper = JSONObject(configJson)
-                val xray = wrapper.getJSONObject("xray")
-                val sni = wrapper.getJSONObject("sni")
-                val fakeSni = sni.optString("fakeSni")
-                val cleanIp = sni.optString("cleanIp")
 
-                if (!SniSpoofController.rootAvailable()) {
-                    VpnManager.onError(getString(R.string.snispoof_needs_root))
-                    stopEverything(); return@launch
-                }
 
-                val orig = readProxyOutbound(xray)
-                if (orig == null) {
-                    VpnManager.onError(getString(R.string.engine_snispoof_no_outbound))
-                    stopEverything(); return@launch
-                }
-                val (realHost, realPort) = orig
 
-                val connectIp = sniSpoofEdge ?: cleanIp.ifBlank {
-                    runCatching { java.net.InetAddress.getByName(realHost).hostAddress }.getOrNull() ?: realHost
-                }
-                val listenPort = LocalPortPicker.pick(SNISPOOF_PORT)
-                val controller = SniSpoofController(this@ZedVpnService, "$connectIp:$realPort", fakeSni, listenPort)
-                sniSpoof = controller
-                if (!controller.start()) {
-                    VpnManager.onError(getString(R.string.snispoof_needs_root))
-                    stopEverything(); return@launch
-                }
-                writeProxyOutbound(xray, "127.0.0.1", listenPort)
-
-                val port = freePairFor(socksPort)
-                if (!XrayController.start(ported(xray.toString(), port))) {
-                    VpnManager.onError(coreStartError())
-                    stopEverything(); return@launch
-                }
-
-                if (!bridge(descriptor, port, tunMtu, pipeline = true)) return@launch
-
-                if (!TunnelReadiness.verify(port, timeoutMs = 7_000, attempts = 4)) {
-                    val reason = if ((sniSpoof?.ackTimeouts ?: 0) > 0) {
-                        R.string.snispoof_no_ack
-                    } else {
-                        R.string.snispoof_no_traffic
-                    }
-                    VpnManager.onError(getString(reason))
-                    stopEverything(); return@launch
-                }
-                VpnManager.activeSocksPort = port
-                finishConnected()
-            } catch (e: Exception) {
-                Log.e(TAG, "sni-spoof start failed", e)
-                VpnManager.onError(engineFailed(R.string.engine_failed_snispoof, e.message))
-                stopEverything()
-            }
-        }
-    }
-
-    private fun readProxyOutbound(xray: JSONObject): Pair<String, Int>? {
-        val ob = proxyOutbound(xray) ?: return null
-        val settings = ob.optJSONObject("settings") ?: return null
-        val node = settings.optJSONArray("vnext")?.optJSONObject(0)
-            ?: settings.optJSONArray("servers")?.optJSONObject(0) ?: return null
-        val host = node.optString("address").ifBlank { return null }
-        val port = node.optInt("port", 0).takeIf { it > 0 } ?: return null
-        return host to port
-    }
-
-    private fun writeProxyOutbound(xray: JSONObject, host: String, port: Int) {
-        val ob = proxyOutbound(xray) ?: return
-        val settings = ob.optJSONObject("settings") ?: return
-        val node = settings.optJSONArray("vnext")?.optJSONObject(0)
-            ?: settings.optJSONArray("servers")?.optJSONObject(0) ?: return
-        node.put("address", host); node.put("port", port)
-    }
-
-    private fun proxyOutbound(xray: JSONObject): JSONObject? {
-        val arr = xray.optJSONArray("outbounds") ?: return null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("tag") == "proxy") return o
-        }
-        return arr.optJSONObject(0)
-    }
 
     private fun startSsh(
         configJson: String,
@@ -1504,7 +1413,6 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_OPENCONNECT -> "OpenConnect"
             VpnManager.KIND_SINGBOX -> "sing-box"
             VpnManager.KIND_IKEV2 -> "IKEv2"
-            VpnManager.KIND_SNISPOOF -> "Xray · SNI"
             VpnManager.KIND_AETHER -> "Aether"
             VpnManager.KIND_LANTERN -> "Lantern"
             VpnManager.KIND_GEPH -> "Geph"
@@ -1803,7 +1711,7 @@ class ZedVpnService : VpnService() {
                 }
 
                 val (down, up) = if (FrontCore.isRunning && !carrierOnFront) FrontCore.readTrafficDelta() else when (kind) {
-                    VpnManager.KIND_XRAY, VpnManager.KIND_SNISPOOF -> XrayController.readTrafficDelta()
+                    VpnManager.KIND_XRAY -> XrayController.readTrafficDelta()
 
                     VpnManager.KIND_PSIPHON -> uidTrafficDelta()
                     VpnManager.KIND_OPENCONNECT -> { openConnect?.pokeStats(); openConnect?.trafficDelta() ?: (0L to 0L) }
@@ -1935,55 +1843,12 @@ class ZedVpnService : VpnService() {
         }
     }
 
-    private fun sniSpoofEdgeIp(configJson: String): String? = sniSpoofEdgeIpOrNull(configJson).also {
-        if (it == null) Log.w(TAG, "SNI-spoof: could not resolve the edge IP; it will NOT be excluded")
-        else Log.i(TAG, "SNI-spoof edge resolved to $it")
-    }
 
-    private fun sniSpoofEdgeIpOrNull(configJson: String): String? = runCatching {
-        val wrapper = JSONObject(configJson)
-        val sni = wrapper.optJSONObject("sni") ?: return null
-        val clean = sni.optString("cleanIp").orEmpty()
-        if (clean.isNotBlank()) return clean
-        val xray = wrapper.optJSONObject("xray") ?: return null
-        val host = readProxyOutbound(xray)?.first ?: return null
-        java.net.InetAddress.getByName(host).hostAddress
-    }.getOrNull()
 
     private fun VpnService.Builder.addLanAwareRoutes(
         bypassLan: Boolean,
         ipv6: Boolean,
-        excludeIp: String? = null,
     ) {
-        if (excludeIp != null && Build.VERSION.SDK_INT >= 33) {
-            val excluded = runCatching {
-                excludeRoute(android.net.IpPrefix(java.net.InetAddress.getByName(excludeIp), 32))
-                true
-            }.getOrDefault(false)
-            if (excluded) {
-                Log.i(TAG, "excludeRoute: SNI-spoof edge $excludeIp kept off the tunnel")
-                if (bypassLan) {
-                    LAN_BYPASS_ROUTES.forEach { cidr ->
-                        val slash = cidr.indexOf('/')
-                        runCatching { addRoute(cidr.substring(0, slash), cidr.substring(slash + 1).toInt()) }
-                    }
-                } else {
-                    addRoute("0.0.0.0", 0)
-                }
-                if (ipv6) runCatching { addRoute("::", 0) }
-                return
-            }
-        }
-
-        if (!bypassLan && excludeIp != null) {
-            val split = RouteSplit.defaultExcluding(excludeIp)
-            if (split.isNotEmpty()) {
-                Log.i(TAG, "routing around SNI-spoof edge $excludeIp (${split.size} routes)")
-                split.forEach { (addr, prefix) -> runCatching { addRoute(addr, prefix) } }
-                if (ipv6) runCatching { addRoute("::", 0) }
-                return
-            }
-        }
         if (bypassLan) {
             LAN_BYPASS_ROUTES.forEach { cidr ->
                 val slash = cidr.indexOf('/')
@@ -2006,7 +1871,7 @@ class ZedVpnService : VpnService() {
             VpnBypassLan.Bypass -> true
             VpnBypassLan.NotBypass -> false
             VpnBypassLan.FollowConfig ->
-                if (kind == VpnManager.KIND_XRAY || kind == VpnManager.KIND_SNISPOOF) {
+                if (kind == VpnManager.KIND_XRAY) {
                     configRoutesPrivateDirect(configJson)
                 } else {
                     RoutingMigration.effectiveRulesets(settings).any { rule ->
@@ -2133,7 +1998,6 @@ class ZedVpnService : VpnService() {
             }
         }
         ssh?.stop(); ssh = null
-        sniSpoof?.stop(); sniSpoof = null
         wsTunnel?.stop(); wsTunnel = null
         stopRakhsh()
         openConnect?.stop(); openConnect = null
@@ -2807,7 +2671,6 @@ class ZedVpnService : VpnService() {
 
         private const val RAKHSH_READY_BUDGET_MS = 60_000L
 
-        private const val SNISPOOF_PORT = LocalPorts.SNI_SPOOF
         private const val MTU = 1500
 
         private val LAN_BYPASS_ROUTES = listOf(

@@ -79,7 +79,6 @@
                 <data android:scheme="awg" />
                 <data android:scheme="socks" />
                 <data android:scheme="socks5" />
-                <data android:scheme="snispoof" />
             </intent-filter>
         </activity>
 
