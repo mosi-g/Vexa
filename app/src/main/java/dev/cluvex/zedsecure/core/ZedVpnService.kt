@@ -66,8 +66,6 @@ class ZedVpnService : VpnService() {
     private var outerLantern: LanternController? = null
     private var geph: GephController? = null
     private var outerGeph: GephController? = null
-    private var residential: ResidentialController? = null
-    private var outerResidential: ResidentialController? = null
     private var firefox: FirefoxController? = null
     private var outerFirefox: FirefoxController? = null
     private var ssh: SshController? = null
@@ -366,7 +364,6 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_AETHER -> startAether(configJson, descriptor, tunMtu)
             VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu, lanternTagOf(configJson))
             VpnManager.KIND_GEPH -> startGeph(descriptor, tunMtu, configJson)
-            VpnManager.KIND_RESIDENTIAL -> startResidential(descriptor, tunMtu, configJson)
             VpnManager.KIND_FIREFOX -> startFirefox(descriptor, tunMtu, configJson)
             VpnManager.KIND_WSTUNNEL -> startWsTunnel(configJson, socksPort, descriptor, tunMtu)
             StartPlanner.KIND_RAKHSH -> startRakhsh(configJson, descriptor, tunMtu)
@@ -712,7 +709,6 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_AETHER -> startAether(configJson, null, mtu)
             VpnManager.KIND_LANTERN -> startLantern(null, mtu, lanternTagOf(configJson))
             VpnManager.KIND_GEPH -> startGeph(null, mtu, configJson)
-            VpnManager.KIND_RESIDENTIAL -> startResidential(null, mtu, configJson)
             VpnManager.KIND_FIREFOX -> startFirefox(null, mtu, configJson)
             StartPlanner.KIND_RAKHSH -> startRakhsh(configJson, null, mtu)
         }
@@ -1007,73 +1003,8 @@ class ZedVpnService : VpnService() {
         }
     }
 
-    /** The Residential exit-country profile from the engine config. */
-    private fun residentialProfileOf(
-        configJson: String,
-    ): dev.cluvex.zedsecure.domain.config.ResidentialProfile? =
-        runCatching {
-            kotlinx.serialization.json.Json.decodeFromString(
-                dev.cluvex.zedsecure.domain.config.ResidentialProfile.serializer(), configJson,
-            )
-        }.getOrNull()?.takeIf { it.isValid }
 
-    private fun startResidential(descriptor: ParcelFileDescriptor?, tunMtu: Int, configJson: String) {
-        val profile = residentialProfileOf(configJson)
-        if (profile == null) {
-            VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return
-        }
-        if (!ResidentialController.isSupported(this)) {
-            VpnManager.onError(getString(R.string.residential_missing)); stopEverything(); return
-        }
-        val consent = (application as dev.cluvex.zedsecure.ZedSecureApp)
-            .container.configRepository.residentialConsent()
-        val controller = ResidentialController(this)
-        residential = controller
-        val port = LocalPortPicker.pick(LocalPorts.RESIDENTIAL)
-        val httpPort = LocalPortPicker.pick(LocalPorts.RESIDENTIAL_HTTP, setOf(port))
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            if (!controller.start(profile, port, httpPort, consent) ||
-                !controller.awaitReady(port)
-            ) {
-                if (residential !== controller) return@launch
-                VpnManager.onError(controller.failureMessage())
-                stopEverything(); return@launch
-            }
-            if (residential !== controller) return@launch
-            bridgeEngine(descriptor, port, tunMtu, udp = false)
-        }
-    }
 
-    /** Residential as a cross-chain carrier: ready means its SOCKS port carries traffic. */
-    private fun startResidentialEngine(outer: Boolean, configJson: String, onReady: (Int) -> Unit) {
-        val profile = residentialProfileOf(configJson)
-        if (profile == null || !ResidentialController.isSupported(this)) {
-            VpnManager.onError(
-                getString(
-                    if (profile == null) R.string.config_invalid
-                    else R.string.residential_missing,
-                ),
-            )
-            stopEverything(); return
-        }
-        val consent = (application as dev.cluvex.zedsecure.ZedSecureApp)
-            .container.configRepository.residentialConsent()
-        val controller = ResidentialController(this)
-        if (outer) outerResidential = controller else residential = controller
-        val port = LocalPortPicker.pick(LocalPorts.RESIDENTIAL)
-        val httpPort = LocalPortPicker.pick(LocalPorts.RESIDENTIAL_HTTP, setOf(port))
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val ok = controller.start(profile, port, httpPort, consent) &&
-                controller.awaitReady(port)
-            if ((if (outer) outerResidential else residential) !== controller) return@launch
-            if (ok) {
-                onReady(port)
-            } else {
-                VpnManager.onError(controller.failureMessage())
-                stopEverything()
-            }
-        }
-    }
 
 
     /** Firefox edge pin + subscription id from the engine config. */
@@ -1416,7 +1347,6 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_AETHER -> "Aether"
             VpnManager.KIND_LANTERN -> "Lantern"
             VpnManager.KIND_GEPH -> "Geph"
-            VpnManager.KIND_RESIDENTIAL -> "Residential"
             VpnManager.KIND_FIREFOX -> "Firefox"
             VpnManager.KIND_WSTUNNEL -> "WStunnel"
             StartPlanner.KIND_RAKHSH -> "Rakhsh"
@@ -1437,7 +1367,6 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_AETHER -> "Aether"
         VpnManager.KIND_LANTERN -> "Lantern"
         VpnManager.KIND_GEPH -> "Geph"
-        VpnManager.KIND_RESIDENTIAL -> "Residential"
         VpnManager.KIND_FIREFOX -> "Firefox"
         StartPlanner.KIND_RAKHSH -> "Rakhsh"
         else -> "Xray"
@@ -1687,7 +1616,6 @@ class ZedVpnService : VpnService() {
                     VpnManager.KIND_AETHER -> aether?.isRunning == true
                     VpnManager.KIND_LANTERN -> lantern?.isRunning == true
                     VpnManager.KIND_GEPH -> geph?.isRunning == true
-                    VpnManager.KIND_RESIDENTIAL -> residential?.isRunning == true
                     VpnManager.KIND_FIREFOX -> firefox?.isRunning == true
                     StartPlanner.KIND_RAKHSH -> rakhshStarted
 
@@ -1972,8 +1900,6 @@ class ZedVpnService : VpnService() {
         outerLantern?.stop(); outerLantern = null
         geph?.stop(); geph = null
         outerGeph?.stop(); outerGeph = null
-        residential?.stop(); residential = null
-        outerResidential?.stop(); outerResidential = null
         firefox?.stop(); firefox = null
         outerFirefox?.stop(); outerFirefox = null
         // Close the hide.me WireGuard session server-side (free
@@ -2371,7 +2297,6 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_AETHER -> (if (outer) outerAether else aether)?.isRunning == true
         VpnManager.KIND_LANTERN -> (if (outer) outerLantern else lantern)?.isRunning == true
         VpnManager.KIND_GEPH -> (if (outer) outerGeph else geph)?.isRunning == true
-        VpnManager.KIND_RESIDENTIAL -> (if (outer) outerResidential else residential)?.isRunning == true
         VpnManager.KIND_FIREFOX -> (if (outer) outerFirefox else firefox)?.isRunning == true
         StartPlanner.KIND_RAKHSH -> rakhshStarted
         else -> if (outer && carrierOnFront) FrontCore.isRunning else XrayController.isRunning
@@ -2472,7 +2397,6 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_AETHER -> startAetherEngine(config, upstreamPort = null, tcpOnlyUpstream = false, outer = true, onReady = onReady)
             VpnManager.KIND_LANTERN -> startLanternEngine(outer = true, serverTag = lanternTagOf(config), onReady = onReady)
             VpnManager.KIND_GEPH -> startGephEngine(outer = true, configJson = config, onReady = onReady)
-            VpnManager.KIND_RESIDENTIAL -> startResidentialEngine(outer = true, configJson = config, onReady = onReady)
             VpnManager.KIND_FIREFOX -> startFirefoxEngine(outer = true, configJson = config, onReady = onReady)
             VpnManager.KIND_DNS_TUNNEL -> {
                 val p = runCatching {
@@ -2522,8 +2446,7 @@ class ZedVpnService : VpnService() {
                 config,
                 upstreamPort = carrierPort,
                 tcpOnlyUpstream = crossOuterKind == VpnManager.KIND_TOR || crossOuterKind == VpnManager.KIND_PSIPHON ||
-                    crossOuterKind == VpnManager.KIND_LANTERN || crossOuterKind == VpnManager.KIND_GEPH ||
-                    crossOuterKind == VpnManager.KIND_RESIDENTIAL,
+                    crossOuterKind == VpnManager.KIND_LANTERN || crossOuterKind == VpnManager.KIND_GEPH,
                 outer = false,
             ) { port -> bridgeEngine(descriptor, port, tunMtu, udp = true) }
             VpnManager.KIND_DNS_TUNNEL -> {

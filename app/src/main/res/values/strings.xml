@@ -700,7 +700,6 @@
     <string name="rakhsh_invalid">The Rakhsh entry config is invalid: %1$s</string>
     <string name="rakhsh_start_failed">Rakhsh could not start (code %1$d)</string>
     <string name="geph_missing">The Geph core is not available for this device (arm64/armv7 only)</string>
-    <string name="residential_missing">The Residential SDK core is not available in this build</string>
     <string name="firefox_missing">Firefox account is not signed in; open Accounts and sign in again</string>
     <string name="hideme_missing">hide.me account is not signed in; open Accounts and sign in or continue as guest</string>
     <string name="hideme_bootstrap">Could not reach hide.me (api.hide.me may be filtered). Connect with another engine first — for example Aether — then connect to hide.me again; the key exchange will go through that connection.</string>

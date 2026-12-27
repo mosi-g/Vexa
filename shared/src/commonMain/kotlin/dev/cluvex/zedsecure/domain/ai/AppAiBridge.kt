@@ -308,7 +308,6 @@ class AppAiBridge(
         is ProfileSource.Tor -> "tor"
         is ProfileSource.Lantern -> "lantern"
         is ProfileSource.Geph -> "geph"
-        is ProfileSource.Residential -> "residential"
         is ProfileSource.Firefox -> "firefox"
         is ProfileSource.HideMe -> "hideme"
         is ProfileSource.Ssh -> "ssh"

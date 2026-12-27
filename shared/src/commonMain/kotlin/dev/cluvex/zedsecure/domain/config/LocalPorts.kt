@@ -39,8 +39,6 @@ object LocalPorts {
     const val GEPH = 10940
     const val GEPH_HTTP = 10941
 
-    const val RESIDENTIAL = 10950
-    const val RESIDENTIAL_HTTP = 10951
 
     const val FIREFOX = 10960
     const val FIREFOX_HTTP = 10961
@@ -52,7 +50,6 @@ object LocalPorts {
             port in MASTER_DNS..MASTER_DNS_MAX || port in SSH_OVER_DNS..SSH_OVER_DNS_MAX ||
             port == AETHER || port == AETHER_EGRESS || port == LANTERN || port == LANTERN_HTTP ||
             port == GEPH || port == GEPH_HTTP ||
-            port == RESIDENTIAL || port == RESIDENTIAL_HTTP ||
             port == FIREFOX || port == FIREFOX_HTTP
 
     fun localProxyPort(requested: Int): Int =

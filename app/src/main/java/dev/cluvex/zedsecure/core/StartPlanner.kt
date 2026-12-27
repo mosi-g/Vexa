@@ -103,9 +103,6 @@ class StartPlanner(context: Context) {
         if (profile.isGeph && !GephController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.geph_missing))
         }
-        if (profile.isResidential && !ResidentialController.isSupported(appContext)) {
-            return Plan.Failure(appContext.getString(R.string.residential_missing))
-        }
         if (profile.isWsTunnel && !WsTunnelController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.wstunnel_missing))
         }
@@ -213,7 +210,6 @@ class StartPlanner(context: Context) {
         profile.isAether -> VpnManager.KIND_AETHER
         profile.isLantern -> VpnManager.KIND_LANTERN
         profile.isGeph -> VpnManager.KIND_GEPH
-        profile.isResidential -> VpnManager.KIND_RESIDENTIAL
         profile.isFirefox -> VpnManager.KIND_FIREFOX
         profile.isWsTunnel -> VpnManager.KIND_WSTUNNEL
         else -> VpnManager.KIND_XRAY
@@ -255,22 +251,6 @@ class StartPlanner(context: Context) {
             return kotlinx.serialization.json.Json.encodeToString(
                 dev.cluvex.zedsecure.domain.config.GephProfile.serializer(),
                 settings.copy(secret = secret),
-            )
-        }
-        profile.residentialSettings()?.let { settings ->
-            // Consent is checked again here: a country profile must
-            // never start the sharing SDK without it.
-            if (!configRepository.residentialConsent(profile.subscriptionId)) {
-                throw IllegalStateException(
-                    "residential profile has no bandwidth-sharing consent",
-                )
-            }
-            if (!ResidentialController.isSupported(appContext)) {
-                throw IllegalStateException("residential SDK core is not available")
-            }
-            return kotlinx.serialization.json.Json.encodeToString(
-                dev.cluvex.zedsecure.domain.config.ResidentialProfile.serializer(),
-                settings,
             )
         }
         profile.firefoxSettings()?.let { settings ->
@@ -515,13 +495,6 @@ class StartPlanner(context: Context) {
                 dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
             )
         }
-        // Residential likewise: the SDK dials direct only; it can be
-        // the carrier (outer), never the inner.
-        if (inner.isResidential) {
-            throw dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
-                dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
-            )
-        }
         // Firefox likewise: the CONNECT bridge dials direct only; it
         // can be the carrier (outer), never the inner.
         if (inner.isFirefox) {
@@ -666,7 +639,6 @@ class StartPlanner(context: Context) {
             VpnManager.KIND_AETHER,
             VpnManager.KIND_LANTERN,
             VpnManager.KIND_GEPH,
-            VpnManager.KIND_RESIDENTIAL,
             VpnManager.KIND_FIREFOX,
             KIND_RAKHSH,
         )

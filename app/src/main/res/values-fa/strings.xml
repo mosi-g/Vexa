@@ -686,7 +686,6 @@
     <string name="rakhsh_invalid">کانفیگ ورودی Rakhsh معتبر نیست: %1$s</string>
     <string name="rakhsh_start_failed">Rakhsh نتوانست شروع شود (کد %1$d)</string>
     <string name="geph_missing">هستهٔ Geph برای این دستگاه موجود نیست (فقط arm64)</string>
-    <string name="residential_missing">هسته SDK رزیدنتال در این بیلد موجود نیست</string>
     <string name="hideme_missing">حساب hide.me وارد نشده؛ از بخش حساب‌ها وارد شوید یا به‌صورت مهمان ادامه دهید</string>
     <string name="hideme_bootstrap">به hide.me نرسیدیم (ممکن است api.hide.me فیلتر باشد). اول با یک موتور دیگر وصل شوید — مثلاً Aether — بعد دوباره به hide.me وصل شوید؛ تبادل کلید از داخل همان اتصال می‌رود.</string>
     <string name="hideme_auth_failed">hide.me ورود را رد کرد؛ از بخش حساب‌ها دوباره وارد شوید یا به‌صورت مهمان ادامه دهید</string>

@@ -14,8 +14,6 @@ import dev.cluvex.zedsecure.crypto.ZsxExpiredException
 import dev.cluvex.zedsecure.crypto.ZsxMetadata
 import dev.cluvex.zedsecure.crypto.ZsxSealRequest
 import dev.cluvex.zedsecure.domain.config.GephProfile
-import dev.cluvex.zedsecure.domain.config.RESIDENTIAL_COUNTRIES
-import dev.cluvex.zedsecure.domain.config.ResidentialProfile
 import dev.cluvex.zedsecure.domain.config.FirefoxApi
 import dev.cluvex.zedsecure.domain.config.FirefoxError
 import dev.cluvex.zedsecure.domain.config.FirefoxException
@@ -1893,104 +1891,6 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
 
-    // ── Residential VPN account ──────────────────────────────────────
-    // No account or credential: one profile per exit country under a
-    // KIND_RESIDENTIAL subscription. The service is free because the
-    // user shares bandwidth, so explicit consent is stored separately
-    // (default off) and can be withdrawn in the account sheet at any
-    // time; withdrawing also removes the country profiles. The SDK
-    // must never start sharing without this consent.
-
-    private fun residentialConsentKey(subId: String) = "residential_consent_$subId"
-
-    /** Bandwidth-sharing consent for [subId]; false until explicitly given. */
-    fun residentialConsent(subId: String? = null): Boolean {
-        val id = accountSubId(subId, Subscription.KIND_RESIDENTIAL) ?: return false
-        return store.getString(residentialConsentKey(id)) == "1"
-    }
-
-    /** Give or withdraw bandwidth-sharing consent. */
-    fun setResidentialConsent(subId: String?, granted: Boolean) {
-        val id = accountSubId(subId, Subscription.KIND_RESIDENTIAL) ?: return
-        if (granted) store.putString(residentialConsentKey(id), "1")
-        else store.remove(residentialConsentKey(id))
-    }
-
-    /**
-     * Install or refresh the Residential account: all 120 exit
-     * countries become profiles. Only callable after explicit
-     * bandwidth-sharing consent in the sheet; [consent] is recorded
-     * with the install and a refresh keeps the stored consent.
-     */
-    fun installResidentialSubscription(
-        consent: Boolean = residentialConsent(),
-        existingSubId: String? = null,
-    ): Subscription {
-        require(consent) { "residential subscription: bandwidth-sharing consent required" }
-        val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
-            ?: _subscriptions.value.firstOrNull { it.isResidential }
-        val subId = existing?.id ?: newId()
-        val previous = _profiles.value.filter { it.subscriptionId == subId }
-            .associateBy { it.residentialSettings()?.countryCode }
-        val previousActive = previous.values.firstOrNull { it.id == _activeId.value }
-        val now = currentTimeMillis()
-        val built = RESIDENTIAL_COUNTRIES.map { (code, name) ->
-            val old = previous[code]
-            VpnProfile.fromResidential(
-                settings = ResidentialProfile(code, name),
-                id = old?.id ?: newId(),
-                addedAt = old?.addedAt ?: now,
-                subscriptionId = subId,
-            ).copy(
-                lastPingMs = old?.lastPingMs,
-                bytesDown = old?.bytesDown ?: 0,
-                bytesUp = old?.bytesUp ?: 0,
-            )
-        }
-        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
-        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
-        _profiles.value = if (anchor < 0) rest + built
-            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
-                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
-        persistProfiles()
-        val sub = (existing ?: Subscription(
-            id = subId,
-            name = "Residential VPN",
-            url = "residential://account",
-        )).copy(
-            name = "Residential VPN",
-            url = "residential://account",
-            kind = Subscription.KIND_RESIDENTIAL,
-            lastUpdated = now,
-            serverCount = built.size,
-        )
-        _subscriptions.value = if (existing == null) _subscriptions.value + sub
-            else _subscriptions.value.map { if (it.id == subId) sub else it }
-        persistSubscriptions()
-        store.putString(residentialConsentKey(subId), "1")
-        if (previousActive != null && built.any { it.id == previousActive.id }) {
-            setActive(previousActive.id)
-        } else if (_activeId.value == null || profile(_activeId.value!!) == null) {
-            built.firstOrNull()?.let { setActive(it.id) }
-        }
-        return sub
-    }
-
-    /**
-     * Withdraw bandwidth-sharing consent and remove the account:
-     * consent flag cleared first, then the subscription and its
-     * country profiles are removed like any account deletion.
-     */
-    fun withdrawResidentialConsent(subId: String? = null) {
-        val id = accountSubId(subId, Subscription.KIND_RESIDENTIAL) ?: return
-        store.remove(residentialConsentKey(id))
-        store.remove(firefoxAuthKey(id))
-        store.remove(hideMeAuthKey(id))
-        store.remove(firefoxAuthKey(id))
-        removeSubscription(id)
-    }
-
-
     // ── Firefox VPN account ─────────────────────────────────────────
     // Mozilla account via browser sign-in; only the OAuth refresh
     // token is kept, sealed like the other account sessions and
@@ -2961,7 +2861,6 @@ class ConfigRepository(private val store: KeyValueStore) {
         store.remove(protonAuthKey(id))
         store.remove(gephSecretKey(id))
         store.remove(amneziaWarpKey(id))
-        store.remove(residentialConsentKey(id))
         // Legacy Amnezia Free auth (feature removed): clean old installs.
         store.remove("amnezia_auth_$id")
         if (alsoRemoveServers) removeAll { it.subscriptionId == id }
@@ -3051,10 +2950,6 @@ class ConfigRepository(private val store: KeyValueStore) {
                         if (e.error == HideMeError.AUTH) clearHideMeAuth(sub.id)
                         throw e
                     }
-                } else if (sub.isResidential) {
-                    // Country list is bundled; refresh reinstalls it
-                    // and requires the stored consent to still stand.
-                    installResidentialSubscription(existingSubId = sub.id).serverCount
                 } else if (sub.isAmnezia) {
                     refreshAmneziaSubscription(sub.id).serverCount
                 } else if (sub.isWindscribe) {
@@ -3352,6 +3247,8 @@ class ConfigRepository(private val store: KeyValueStore) {
             ?.let { if (it == LEGACY_SING_BOX_UA) SING_BOX_UA else it }
             ?: DEFAULT_UA
 
+    fun createLockedZsx(request: ZsxSealRequest): ByteArray = ZsxCrypto.seal(request)
+
     fun lockedRequests(chosen: List<VpnProfile>, form: ZsxSealRequest, combine: Boolean): List<Pair<ZsxSealRequest, String>> {
         val members = if (combine) autoMembersOf(chosen) else emptyList()
         val group = if (members.size > 1) {
@@ -3370,6 +3267,45 @@ class ConfigRepository(private val store: KeyValueStore) {
             val fileName = if (chosen.size > 1) "${index + 1}_$base" else base
             form.copy(configPayload = payload, nameEn = name, nameFa = name) to fileName
         }
+    }
+
+    fun peekLocked(bytes: ByteArray): ZsxMetadata = ZsxCrypto.peek(bytes)
+
+    fun importLocked(bytes: ByteArray, password: String?): Result<VpnProfile> = runCatching {
+        val meta = ZsxCrypto.peek(bytes)
+        if (meta.isExpired) throw ZsxExpiredException()
+        val payload = ZsxCrypto.open(bytes, password)
+        val resealed = ZsxCrypto.seal(
+            ZsxSealRequest(
+                configPayload = payload,
+                nameEn = meta.nameEn,
+                nameFa = meta.nameFa,
+                note = meta.note,
+                expiresAt = meta.expiresAt,
+                password = null,
+            ),
+        )
+        val name = meta.nameEn.ifBlank { meta.nameFa }.ifBlank { "Locked config" }
+        val profile = VpnProfile(
+            id = newId(),
+            name = name,
+            protocol = "LOCKED",
+            address = "•••",
+            port = 0,
+            transportLabel = "Locked · .zsx",
+            source = ProfileSource.Sealed(Base64.encode(resealed)),
+            addedAt = currentTimeMillis(),
+            isLocked = true,
+            note = meta.note.takeIf { it.isNotBlank() },
+        )
+        when (VpnProfile.sourceOfPayload(payload) ?: throw ConfigParseException("This locked config holds a format ZedSecure cannot run")) {
+            is ProfileSource.Link, is ProfileSource.RawJson, is ProfileSource.SingBox -> profile.toXrayConfigJson()
+            else -> Unit
+        }
+        _profiles.value = _profiles.value + profile
+        persistProfiles()
+        if (_activeId.value == null) setActive(profile.id)
+        profile
     }
 
     private fun persistProfiles() {

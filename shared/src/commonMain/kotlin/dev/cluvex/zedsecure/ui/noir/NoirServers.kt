@@ -900,7 +900,6 @@ fun NoirServersAddSheet(
     onRakhsh: () -> Unit = {},
     onGeph: () -> Unit = {},
     onAmnezia: () -> Unit = {},
-    onResidential: () -> Unit = {},
     onFirefox: () -> Unit = {},
     onHideMe: () -> Unit = {},
 ) {
@@ -1043,32 +1042,6 @@ fun NoirServersAddSheet(
                         )
                     }
                 }
-                val residential = accounts.filter { it.isResidential }
-                if (residential.isEmpty()) {
-                    add(
-                        NoirServersAddEntry(
-                            GlassIcons.Globe, Res.string.residential_add_title, onResidential,
-                            free = true,
-                            subtitle = accountNotAddedSubtitle(),
-                            badge = accountKindBadge(
-                                dev.cluvex.zedsecure.domain.config.Subscription.KIND_RESIDENTIAL,
-                            ),
-                        ),
-                    )
-                } else {
-                    residential.forEach { account ->
-                        add(
-                            NoirServersAddEntry(
-                                GlassIcons.Globe, Res.string.residential_add_title, { onAccount(account) },
-                                free = true,
-                                subtitle = accountSubtitle(account),
-                                badge = accountKindBadge(account.kind),
-                            ),
-                        )
-                    }
-                }
-                val hideMe = accounts.filter { it.isHideMe }
-                if (hideMe.isEmpty()) {
                     add(
                         NoirServersAddEntry(
                             GlassIcons.LockShield, Res.string.hideme_add_title, onHideMe,

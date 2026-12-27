@@ -61,8 +61,6 @@ data class Subscription(
     /** Amnezia: on-device WARP identity + BPB-scanned AmneziaWG profiles. */
     val isAmnezia: Boolean get() = kind == KIND_AMNEZIA
 
-    /** Residential VPN: no account; country profiles + bandwidth-sharing consent. */
-    val isResidential: Boolean get() = kind == KIND_RESIDENTIAL
 
     /** Firefox VPN: Mozilla account; refresh token sealed in the repository. */
     val isFirefox: Boolean get() = kind == KIND_FIREFOX
@@ -71,7 +69,7 @@ data class Subscription(
     val isHideMe: Boolean get() = kind == KIND_HIDEME
     val isAccount: Boolean get() =
         isWindscribe || isProton || isLantern || isWhiteDns || isRakhsh ||
-            isGeph || isAmnezia || isResidential || isFirefox || isHideMe
+            isGeph || isAmnezia || isFirefox || isHideMe
 
     companion object {
         const val KIND_WINDSCRIBE = "windscribe"
@@ -81,7 +79,6 @@ data class Subscription(
         const val KIND_RAKHSH = "rakhsh"
         const val KIND_GEPH = "geph"
         const val KIND_AMNEZIA = "amnezia-warp"
-        const val KIND_RESIDENTIAL = "residential"
         const val KIND_FIREFOX = "firefox"
         const val KIND_HIDEME = "hideme"
     }

@@ -108,12 +108,6 @@ sealed interface ProfileSource {
     @SerialName("geph")
     data class Geph(val settings: GephProfile = GephProfile()) : ProfileSource
 
-    // Residential VPN: one exit country per profile. No credential
-    // exists; bandwidth-sharing consent lives in ConfigRepository,
-    // never in the profile, so it cannot leak into exports.
-    @Serializable
-    @SerialName("residential")
-    data class Residential(val settings: ResidentialProfile = ResidentialProfile()) : ProfileSource
 
     // Firefox VPN: one Fastly edge per profile. The Mozilla refresh
     // token is sealed in ConfigRepository keyed by subscription id,
@@ -198,8 +192,6 @@ data class VpnProfile(
 
     val isGeph: Boolean get() = source is ProfileSource.Geph
 
-    val isResidential: Boolean get() = source is ProfileSource.Residential
-
     val isFirefox: Boolean get() = source is ProfileSource.Firefox
 
     val isHideMe: Boolean get() = source is ProfileSource.HideMe
@@ -207,9 +199,6 @@ data class VpnProfile(
     fun wsTunnelSettings(): WsTunnelProfile? = (source as? ProfileSource.WsTunnel)?.settings
 
     fun gephSettings(): GephProfile? = (source as? ProfileSource.Geph)?.settings
-
-    fun residentialSettings(): ResidentialProfile? =
-        (source as? ProfileSource.Residential)?.settings
 
     fun firefoxSettings(): FirefoxProfile? =
         (source as? ProfileSource.Firefox)?.settings
@@ -248,7 +237,7 @@ data class VpnProfile(
     val isManagedTunnel: Boolean
         get() = isPsiphon || isDnsTunnel || isMasterDns || isTor || isLantern || isSsh ||
             isOpenConnect || isSystemIkev2 || isCrossChain || isSingBoxConfig || isAether ||
-            isGeph || isResidential || isFirefox || isHideMe
+            isGeph || isFirefox || isHideMe
 
     val isDnsBasedTunnel: Boolean get() = isDnsTunnel || isMasterDns
 
@@ -300,7 +289,6 @@ data class VpnProfile(
             is ProfileSource.ProxyChain, is ProfileSource.SingBox,
             is ProfileSource.Psiphon, is ProfileSource.Tor, is ProfileSource.Aether,
             is ProfileSource.Lantern, is ProfileSource.Geph,
-            is ProfileSource.Residential,
             is ProfileSource.Firefox,
             is ProfileSource.HideMe -> true
             else -> ikev2OnSingBox
@@ -387,7 +375,6 @@ data class VpnProfile(
         // Account engines: no share link. The Geph secret is a
         // credential and is not in the profile anyway.
         is ProfileSource.Geph -> null
-        is ProfileSource.Residential -> null
         is ProfileSource.Firefox -> null
         is ProfileSource.HideMe -> null
     }
@@ -454,8 +441,6 @@ data class VpnProfile(
 
         is ProfileSource.Aether -> throw IllegalStateException("Aether profiles run on the Aether engine")
         is ProfileSource.Geph -> throw IllegalStateException("Geph profiles run on the Geph engine")
-        is ProfileSource.Residential ->
-            throw IllegalStateException("Residential profiles run on the Residential engine")
         is ProfileSource.Firefox ->
             throw IllegalStateException("Firefox profiles run on the Firefox engine")
         is ProfileSource.HideMe ->
@@ -480,7 +465,6 @@ data class VpnProfile(
         const val ENGINE_AETHER = "Aether"
         const val ENGINE_LANTERN = "Lantern"
         const val ENGINE_GEPH = "Geph"
-        const val ENGINE_RESIDENTIAL = "Residential"
         const val ENGINE_FIREFOX = "Firefox"
         const val ENGINE_HIDEME = "hide.me"
 
@@ -776,23 +760,6 @@ data class VpnProfile(
             countryCode = settings.exitCountry.takeIf { it.length == 2 }?.uppercase(),
         )
 
-        fun fromResidential(
-            settings: ResidentialProfile,
-            id: String,
-            addedAt: Long,
-            subscriptionId: String = "",
-        ): VpnProfile = VpnProfile(
-            id = id,
-            name = "Residential · ${settings.label}",
-            protocol = "RESIDENTIAL",
-            address = "residential",
-            port = 0,
-            transportLabel = "Residential · ${settings.label}",
-            source = ProfileSource.Residential(settings),
-            addedAt = addedAt,
-            subscriptionId = subscriptionId,
-            countryCode = settings.countryCode.uppercase(),
-        )
 
         fun fromFirefox(
             settings: FirefoxProfile,
@@ -848,7 +815,6 @@ data class VpnProfile(
             is ProfileSource.Aether -> ENGINE_AETHER
             is ProfileSource.WsTunnel -> if (src.settings.isStealth) "Stealth" else "WStunnel"
             is ProfileSource.Geph -> ENGINE_GEPH
-            is ProfileSource.Residential -> ENGINE_RESIDENTIAL
             is ProfileSource.Firefox -> ENGINE_FIREFOX
             is ProfileSource.HideMe -> ENGINE_HIDEME
         }

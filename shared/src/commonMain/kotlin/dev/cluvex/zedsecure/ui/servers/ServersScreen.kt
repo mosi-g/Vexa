@@ -395,8 +395,6 @@ fun ServersScreen(
     var gephTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showAmnezia by remember { mutableStateOf(false) }
     var amneziaTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
-    var showResidential by remember { mutableStateOf(false) }
-    var residentialTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showFirefox by remember { mutableStateOf(false) }
     var firefoxTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showHideMe by remember { mutableStateOf(false) }
@@ -451,9 +449,6 @@ fun ServersScreen(
         } else if (account.isAmnezia) {
             amneziaTarget = account
             showAmnezia = true
-        } else if (account.isResidential) {
-            residentialTarget = account
-            showResidential = true
         } else if (account.isFirefox) {
             firefoxTarget = account
             showFirefox = true
@@ -1834,7 +1829,7 @@ fun ServersScreen(
                 }
                 collapsed + subscriptions.filter {
                     it.isProton || it.isLantern || it.isWhiteDns || it.isRakhsh ||
-                        it.isGeph || it.isAmnezia || it.isResidential || it.isFirefox || it.isHideMe
+                        it.isGeph || it.isAmnezia || it.isFirefox || it.isHideMe
                 }
             },
             onAccount = { account ->
@@ -1949,11 +1944,6 @@ fun ServersScreen(
                 showAddSheet = false
                 amneziaTarget = null
                 showAmnezia = true
-            },
-            onResidential = {
-                showAddSheet = false
-                residentialTarget = null
-                showResidential = true
             },
             onFirefox = {
                 showAddSheet = false
@@ -2211,21 +2201,6 @@ fun ServersScreen(
         )
     }
 
-    if (showResidential) {
-        ResidentialSheet(
-            repository = repository,
-            existingSubId = residentialTarget?.id,
-            onDismiss = {
-                showResidential = false
-                residentialTarget = null
-            },
-            onAdded = {
-                showResidential = false
-                residentialTarget = null
-                toastRes(Res.string.residential_added)
-                onServerActivated()
-            },
-        )
     }
 
     if (showFirefox) {
@@ -2475,17 +2450,6 @@ fun ServersScreen(
             }
             target.isGeph -> {
                 GephSheet(
-                    repository = repository,
-                    existingSubId = target.subscriptionId.takeIf { it.isNotBlank() },
-                    onDismiss = { editTarget = null },
-                    onAdded = {
-                        toastRes(Res.string.saved)
-                        editTarget = null
-                    },
-                )
-            }
-            target.isResidential -> {
-                ResidentialSheet(
                     repository = repository,
                     existingSubId = target.subscriptionId.takeIf { it.isNotBlank() },
                     onDismiss = { editTarget = null },
@@ -3160,7 +3124,6 @@ private fun AddServerSheet(
     onRakhsh: () -> Unit = {},
     onGeph: () -> Unit = {},
     onAmnezia: () -> Unit = {},
-    onResidential: () -> Unit = {},
     onFirefox: () -> Unit = {},
     onHideMe: () -> Unit = {},
 ) {
@@ -3170,7 +3133,7 @@ private fun AddServerSheet(
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
-            onGeph = onGeph, onAmnezia = onAmnezia, onResidential = onResidential,
+            onGeph = onGeph, onAmnezia = onAmnezia,
             onFirefox = onFirefox, onHideMe = onHideMe,
         )
         return
@@ -3181,7 +3144,7 @@ private fun AddServerSheet(
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
-            onGeph = onGeph, onAmnezia = onAmnezia, onResidential = onResidential,
+            onGeph = onGeph, onAmnezia = onAmnezia,
             onFirefox = onFirefox, onHideMe = onHideMe,
         )
         return
@@ -3202,7 +3165,7 @@ private fun AddServerSheet(
             OptionGroup(Res.string.add_group_accounts)
             AccountOptions(
                 accounts, onAccount, onWindscribe, onProton, onLantern, onWhiteDns, onRakhsh,
-                onGeph, onAmnezia, onResidential, onFirefox, onHideMe,
+                onGeph, onAmnezia, onFirefox, onHideMe,
             )
 
             OptionGroup(Res.string.add_group_import)
@@ -3273,7 +3236,6 @@ private fun GlassAddServerSheet(
     onRakhsh: () -> Unit = {},
     onGeph: () -> Unit = {},
     onAmnezia: () -> Unit = {},
-    onResidential: () -> Unit = {},
     onFirefox: () -> Unit = {},
     onHideMe: () -> Unit = {},
 ) {
@@ -3383,25 +3345,6 @@ private fun GlassAddServerSheet(
                     )
                 }
             }
-            val residential = accounts.filter { it.isResidential }
-            if (residential.isEmpty()) {
-                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
-                    accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_RESIDENTIAL),
-                    ios.blue(false), icons.Globe, onResidential,
-                    badge = accountKindBadge(dev.cluvex.zedsecure.domain.config.Subscription.KIND_RESIDENTIAL),
-                    subtitle = accountNotAddedSubtitle(),
-                )
-            } else {
-                residential.forEach { account ->
-                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
-                        accountKindTitle(account.kind), ios.blue(false), icons.Globe, { onAccount(account) },
-                        badge = accountKindBadge(account.kind),
-                        subtitle = accountSubtitle(account),
-                    )
-                }
-            }
-            val firefox = accounts.filter { it.isFirefox }
-            if (firefox.isEmpty()) {
                 dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
                     accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_FIREFOX),
                     ios.orange(false), icons.Globe, onFirefox,
@@ -3483,7 +3426,6 @@ private fun AccountOptions(
     onRakhsh: () -> Unit = {},
     onGeph: () -> Unit = {},
     onAmnezia: () -> Unit = {},
-    onResidential: () -> Unit = {},
     onFirefox: () -> Unit = {},
     onHideMe: () -> Unit = {},
 ) {
@@ -3531,14 +3473,6 @@ private fun AccountOptions(
     } else {
         amnezia.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
     }
-    val residential = accounts.filter { it.isResidential }
-    if (residential.isEmpty()) {
-        KindAccountOption(
-            dev.cluvex.zedsecure.domain.config.Subscription.KIND_RESIDENTIAL, null, onResidential,
-        )
-    } else {
-        residential.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
-    }
     val firefox = accounts.filter { it.isFirefox }
     if (firefox.isEmpty()) {
         KindAccountOption(
@@ -3574,7 +3508,6 @@ private fun KindAccountOption(
                         dev.cluvex.zedsecure.domain.config.Subscription.KIND_RAKHSH -> Res.drawable.ic_bolt
                         dev.cluvex.zedsecure.domain.config.Subscription.KIND_GEPH,
                         dev.cluvex.zedsecure.domain.config.Subscription.KIND_AMNEZIA,
-                        dev.cluvex.zedsecure.domain.config.Subscription.KIND_RESIDENTIAL,
                         -> Res.drawable.ic_lock
                         else -> Res.drawable.ic_dns
                     },

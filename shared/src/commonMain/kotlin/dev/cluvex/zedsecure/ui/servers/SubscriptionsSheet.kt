@@ -126,7 +126,6 @@ fun SubscriptionsPanel(
     var protonTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var lanternTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var gephTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
-    var residentialTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var firefoxTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var hideMeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     val listState = rememberLazyListState()
@@ -364,7 +363,6 @@ fun SubscriptionsPanel(
                                         sub.isProton -> protonTarget = sub
                                         sub.isLantern -> lanternTarget = sub
                                         sub.isGeph -> gephTarget = sub
-                                        sub.isResidential -> residentialTarget = sub
                                         sub.isFirefox -> firefoxTarget = sub
                                         sub.isHideMe -> hideMeTarget = sub
                                         else -> renameTarget = sub
@@ -474,14 +472,6 @@ fun SubscriptionsPanel(
         )
     }
 
-    residentialTarget?.let { target ->
-        ResidentialSheet(
-            repository = repository,
-            existingSubId = target.id,
-            onDismiss = { residentialTarget = null },
-            onAdded = { residentialTarget = null },
-        )
-    }
 
     firefoxTarget?.let { target ->
         FirefoxSheet(

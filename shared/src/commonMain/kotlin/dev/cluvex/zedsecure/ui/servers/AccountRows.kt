@@ -18,7 +18,6 @@ internal fun accountKindTitle(kind: String): String = stringResource(
         Subscription.KIND_RAKHSH -> Res.string.rakhsh_add_title
         Subscription.KIND_GEPH -> Res.string.geph_add_title
         Subscription.KIND_AMNEZIA -> Res.string.amnezia_add_title
-        Subscription.KIND_RESIDENTIAL -> Res.string.residential_add_title
         Subscription.KIND_FIREFOX -> Res.string.firefox_add_title
         Subscription.KIND_HIDEME -> Res.string.hideme_add_title
         else -> Res.string.whitedns_add_title
@@ -74,12 +73,6 @@ internal fun accountSubtitle(account: Subscription?, proton: Boolean = false): S
             stringResource(Res.string.servers_count, account.serverCount),
         ).joinToString(" · ")
     }
-    if (account.isResidential) {
-        return listOf(
-            stringResource(Res.string.residential_free_access),
-            stringResource(Res.string.servers_count, account.serverCount),
-        ).joinToString(" · ")
-    }
     if (account.isFirefox) {
         return listOf(
             stringResource(Res.string.firefox_free_access),
@@ -119,7 +112,7 @@ internal fun accountNotAddedSubtitle(): String =
  */
 @Composable
 internal fun accountKindBadge(kind: String): String? = when (kind) {
-    Subscription.KIND_GEPH, Subscription.KIND_AMNEZIA, Subscription.KIND_RESIDENTIAL,
+    Subscription.KIND_GEPH, Subscription.KIND_AMNEZIA,
     Subscription.KIND_FIREFOX, Subscription.KIND_HIDEME ->
         stringResource(Res.string.add_free_badge)
     else -> null

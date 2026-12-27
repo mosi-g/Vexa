@@ -55,7 +55,6 @@ your own account/session on your device.
 | Lantern | Lantern network with no sign-up; core fetches its own server list | [lantern.io](https://lantern.io) · [getlantern/radiance](https://github.com/getlantern/radiance) |
 | WhiteDNS | Panel subscription link installs MasterDNS and CottenDNS profiles | [github.com/WhiteDNS](https://github.com/WhiteDNS) |
 | Rakhsh | Paste a Rakhsh entry config (TOML); one profile per route. Server-side setup: [docs/rakhsh-server.md](docs/rakhsh-server.md) | [CluvexStudio/rakhsh](https://github.com/CluvexStudio/rakhsh) |
-| Residential VPN | Residential exits in 120 countries, free with an explicit, default-off bandwidth-sharing consent that can be withdrawn in-app. Note: the official SDK core is only the sharing side, so country profiles cannot connect yet; sharing is never started on its own | [residentialvpn.io](https://residentialvpn.io) |
 
 ## قابلیت‌ها (Features)
 

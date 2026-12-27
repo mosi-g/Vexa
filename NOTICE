@@ -367,22 +367,6 @@ reference only; no BPB code is copied). Amnezia and Cloudflare are
 trademarks of their owners; this project is not affiliated with or
 endorsed by either.
 
-Residential VPN account
------------------------
-The account integration (explicit bandwidth-sharing consent, country
-profile subscription, engine-front wiring) is original code in this
-repository, licensed under AGPL-3.0-or-later like the rest of the
-project (see COPYRIGHT). The exit-country list follows the public
-shifter-io/web-proxy country data. The Residential SDK core
-(libsdk_ffi.so, Zeus Development, commit 5943dfb) is bundled for
-arm64-v8a and armeabi-v7a from the official app; it is declared
-MIT-licensed in the official app's licence file (Copyright (c)
-2026 Zeus Development), with UniFFI (MPL-2.0) and webpki-roots
-notices in that file. The core is the bandwidth-sharing side only
-and is not started on its own in this build. Residential VPN and Shifter
-are trademarks of their owners; this project is not affiliated with
-or endorsed by either.
-
 Firefox VPN account
 -------------------
 No Mozilla code is shipped in this build. The account integration
