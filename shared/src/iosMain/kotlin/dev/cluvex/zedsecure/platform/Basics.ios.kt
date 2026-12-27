@@ -56,14 +56,6 @@ internal actual fun hasAesGcmHardware(): Boolean = true
 
 internal actual fun installLocalProxyAuthenticator() = Unit
 
-actual fun platformLog(tag: String, message: String) {
-    println("I/$tag: $message")
-    LogBus.noteOwnTag(tag)
-    val source = LogBus.sourceOfTag(tag)
-    val now = currentTimeMillis()
-    val prefix = if (source == LogSource.App) "$tag: " else ""
-    LogBus.add(message.lines().filter { it.isNotBlank() }.map { LogEntry(now, source, 'I', LogBus.clean(prefix + it)) })
-}
 
 internal actual fun sha512(data: ByteArray): ByteArray {
     val out = UByteArray(CC_SHA512_DIGEST_LENGTH)

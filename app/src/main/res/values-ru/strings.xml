@@ -1,26 +1,5 @@
 <resources>
 
-    <string name="nav_home">Главная</string>
-    <string name="nav_servers">Серверы</string>
-    <string name="nav_locked">Хранилище</string>
-    <string name="nav_settings">Настройки</string>
-
-    <string name="servers_count">%1$d серверов</string>
-    <string name="servers_add">Добавить сервер</string>
-    <string name="servers_add_clipboard">Импорт из буфера обмена</string>
-    <string name="servers_add_manual">Добавить вручную</string>
-    <string name="servers_add_custom">Своя конфигурация (JSON)</string>
-    <string name="servers_imported">Импортировано серверов: %1$d</string>
-    <string name="servers_rename">Переименовать</string>
-    <string name="servers_actions">Ещё действия</string>
-    <string name="servers_empty_title">Пока нет серверов</string>
-    <string name="action_share">Поделиться</string>
-    <string name="action_delete">Удалить</string>
-    <string name="action_save">Сохранить</string>
-    <string name="action_search">Поиск</string>
-    <string name="manual_remark">Название</string>
-    <string name="manual_password">Пароль</string>
-
     <string name="state_idle">Не подключено</string>
     <string name="state_connecting">Подключение…</string>
     <string name="state_connected">Подключено</string>
@@ -32,42 +11,9 @@
     <string name="action_disconnect">Отключить</string>
     <string name="action_cancel">Отмена</string>
     <string name="action_retry">Повторить</string>
-
-    <string name="home_no_config_title">Нет активной конфигурации</string>
-    <string name="home_select_config">Выбрать конфигурацию</string>
     <string name="home_upload">Отдача</string>
     <string name="home_download">Загрузка</string>
-    <string name="home_duration">Время</string>
-    <string name="home_ping">Пинг</string>
-    <string name="home_tap_to_change">Нажмите, чтобы сменить сервер</string>
-
-    <string name="info_details">Сведения о подключении</string>
-    <string name="info_isp">Провайдер</string>
-    <string name="info_location">Расположение</string>
-    <string name="info_refresh">Обновить</string>
-
-    <string name="settings_title">Настройки</string>
-    <string name="settings_appearance">Оформление</string>
-    <string name="settings_theme">Тема</string>
-    <string name="settings_language">Язык</string>
-    <string name="settings_language_system">Системный</string>
-    <string name="settings_about">О приложении</string>
-
-    <string name="title_tunnels_settings">Туннели</string>
-    <string name="title_dns_protocols">DNS-протоколы (DNSTT)</string>
-    <string name="title_tor_settings">Tor</string>
-    <string name="title_ssh_settings">SSH-туннель</string>
     <string name="kill_switch">Аварийное отключение</string>
-    <string name="kill_switch_sum">Блокировать весь трафик при разрыве VPN, чтобы не было утечки, и переподключаться автоматически.</string>
-
-    <string name="psiphon_add_title">Добавить Psiphon</string>
-    <string name="dns_tunnel_add_title">Добавить DNS-туннель</string>
-    <string name="tor_add_title">Добавить Tor</string>
-    <string name="tor_added">Tor добавлен</string>
-    <string name="ssh_add_title">Добавить SSH-туннель</string>
-    <string name="subs_add">Добавить подписку</string>
-
-    <string name="logs_title">Журнал</string>
     <string name="oc_auth_title">Аутентификация</string>
     <string name="oc_auth_connect">Продолжить</string>
     <string name="oc_auth_cancel">Отмена</string>
@@ -83,7 +29,6 @@
     <string name="notif_stage_interface">Настройка интерфейса…</string>
     <string name="notif_stage_engine">Запуск ядра…</string>
     <string name="notif_stage_tunnel">Открытие туннеля…</string>
-    <string name="notif_protocol">Протокол: %1$s</string>
     <string name="notif_chip_connecting">Подключение</string>
     <string name="notif_chip_on">Вкл</string>
     <string name="notif_chip_off">Выкл</string>
@@ -99,7 +44,6 @@
     <string name="crosschain_outer_failed">Не удалось подключить несущий туннель</string>
     <string name="tor_bootstrap_timeout">Tor не смог завершить подключение вовремя. Попробуйте мост или проверьте несущий туннель.</string>
     <string name="crosschain_inner_failed">Выходной туннель не смог подключиться через несущий</string>
-    <string name="crosschain_inner_unsupported">Этот движок не может подключаться через другой туннель</string>
     <string name="crosschain_bad_carrier">%1$s не может нести другой туннель</string>
     <string name="crosschain_bad_dialer">%1$s не может подключаться через другой туннель</string>
     <string name="crosschain_udp_unsupported">%1$s требует UDP, но %2$s передаёт только TCP. Выберите носитель с поддержкой UDP или выход, которому UDP не нужен.</string>

@@ -42,10 +42,8 @@ digest() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
 }
 
-# Cores built from source ship for both ARM ABIs, so armeabi-v7a is as
-# complete as arm64-v8a; x86/x86_64 still ship without them and the app
-# reports those engines unavailable there.
-CORE_ABIS="arm64-v8a armeabi-v7a"
+# Vexa targets arm64-v8a only; do not fetch or build other Android ABIs.
+CORE_ABIS="arm64-v8a"
 
 # GOARCH for an Android ABI (armv7 also needs GOARM=7 at build time).
 goarch_for_abi() {
@@ -293,7 +291,7 @@ find_ndk() {
 build_lantern() {
   local jni=$1
   local abi
-  for abi in x86 x86_64; do
+  for abi in armeabi-v7a x86 x86_64; do
     rm -f "$jni/$abi/liblantern.so"
   done
   local cached="$CACHE/lantern/$LANTERN_COMMIT"
@@ -395,7 +393,7 @@ WSTUNNEL_COMMIT=fb08ad73656a94c00247ae213506de751e46592f
 build_wstunnel() {
   local jni=$1
   local abi
-  for abi in x86 x86_64; do
+  for abi in armeabi-v7a x86 x86_64; do
     rm -f "$jni/$abi/libwstunnel.so"
   done
   local cached="$CACHE/wstunnel/$WSTUNNEL_COMMIT"
@@ -452,7 +450,7 @@ build_wstunnel() {
 build_rakhsh() {
   local jni=$1
   local abi
-  for abi in x86 x86_64; do
+  for abi in armeabi-v7a x86 x86_64; do
     rm -f "$jni/$abi/librakhsh_jni.so"
   done
   local cached="$CACHE/rakhsh"
@@ -463,13 +461,13 @@ build_rakhsh() {
       | sort | xargs cat | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi \
       | awk '{print $1}')
   # arm64-v8a keeps the legacy cache path; armeabi-v7a lives beside it.
-  if [ -s "$cached/librakhsh_jni.so" ] && [ -s "$cached/armeabi-v7a/librakhsh_jni.so" ] \
+  if [ -s "$cached/librakhsh_jni.so" ] \
       && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
     for abi in $CORE_ABIS; do
       mkdir -p "$jni/$abi"
       cp "$(abi_cache_dir "$cached" "$abi")/librakhsh_jni.so" "$jni/$abi/librakhsh_jni.so"
     done
-    echo "rakhsh: reusing cached librakhsh_jni.so (arm64-v8a + armeabi-v7a)"
+    echo "rakhsh: reusing cached librakhsh_jni.so (arm64-v8a)"
     return 0
   fi
   command -v cargo >/dev/null 2>&1 || {
@@ -477,7 +475,7 @@ build_rakhsh() {
     exit 1
   }
   if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-linux-android armv7-linux-androideabi >/dev/null 2>&1 || true
+    rustup target add aarch64-linux-android >/dev/null 2>&1 || true
   fi
   if ! cargo ndk --version >/dev/null 2>&1; then
     echo "rakhsh: installing cargo-ndk 3.5.4"
@@ -502,7 +500,7 @@ build_rakhsh() {
     echo "rakhsh: cargo-ndk needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2
     exit 1
   }
-  echo "rakhsh: building librakhsh_jni.so (arm64-v8a + armeabi-v7a) with NDK $ndk"
+  echo "rakhsh: building librakhsh_jni.so (arm64-v8a) with NDK $ndk"
   rm -rf "$cached/jniLibs"
   mkdir -p "$cached/jniLibs"
   (cd "$ROOT/native/rakhsh-jni" && \
@@ -510,7 +508,7 @@ build_rakhsh() {
       -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
       HOST_CC=cc HOST_CXX=c++ \
     ANDROID_NDK_HOME="$ndk" CARGO_TARGET_DIR="$cached/target" \
-    cargo ndk -t arm64-v8a -t armeabi-v7a --platform 24 -o "$cached/jniLibs" \
+    cargo ndk -t arm64-v8a --platform 24 -o "$cached/jniLibs" \
       build --release --locked)
   for abi in $CORE_ABIS; do
     local out="$cached/jniLibs/$abi/librakhsh_jni.so"
@@ -551,7 +549,7 @@ fetch_pinned() {
 build_go_dnscore() {
   local jni=$1 engine=$2 lib=$3 repo=$4 commit=$5 wrapper=$6 cmd=$7
   local abi
-  for abi in x86 x86_64; do
+  for abi in armeabi-v7a x86 x86_64; do
     rm -f "$jni/$abi/$lib"
   done
   local cached="$CACHE/dnscore/$engine/$commit"
@@ -615,7 +613,7 @@ GEPH_COMMIT=36d4053f051e3a3d9f462e387f8d879ced88cb2a
 build_geph() {
   local jni=$1
   local abi
-  for abi in x86 x86_64; do
+  for abi in armeabi-v7a x86 x86_64; do
     rm -f "$jni/$abi/libgeph.so"
   done
   local cached="$CACHE/geph/$GEPH_COMMIT"
@@ -625,13 +623,13 @@ build_geph() {
   # must never be reused for one with it.
   local key="aws_lambda"
   # arm64-v8a keeps the legacy cache path; armeabi-v7a lives beside it.
-  if [ -s "$cached/libgeph.so" ] && [ -s "$cached/armeabi-v7a/libgeph.so" ] \
+  if [ -s "$cached/libgeph.so" ] \
       && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
     for abi in $CORE_ABIS; do
       mkdir -p "$jni/$abi"
       cp "$(abi_cache_dir "$cached" "$abi")/libgeph.so" "$jni/$abi/libgeph.so"
     done
-    echo "geph: reusing cached libgeph.so (arm64-v8a + armeabi-v7a) for geph5 $GEPH_COMMIT"
+    echo "geph: reusing cached libgeph.so (arm64-v8a) for geph5 $GEPH_COMMIT"
     return 0
   fi
   command -v cargo >/dev/null 2>&1 || {
@@ -639,7 +637,7 @@ build_geph() {
     exit 1
   }
   if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-linux-android armv7-linux-androideabi >/dev/null 2>&1 || true
+    rustup target add aarch64-linux-android >/dev/null 2>&1 || true
   fi
   if ! cargo ndk --version >/dev/null 2>&1; then
     echo "geph: installing cargo-ndk 3.5.4"
@@ -663,10 +661,10 @@ build_geph() {
     echo "geph: cargo-ndk needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2
     exit 1
   }
-  echo "geph: building geph5-client $GEPH_COMMIT (arm64-v8a + armeabi-v7a) with NDK $ndk"
+  echo "geph: building geph5-client $GEPH_COMMIT (arm64-v8a) with NDK $ndk"
   local work="$CACHE/geph/work" src="$CACHE/geph/work/geph5"
   fetch_pinned geph-official/geph5 "$GEPH_COMMIT" "$src"
-  rm -f "$cached/libgeph.so" "$cached/armeabi-v7a/libgeph.so"
+  rm -f "$cached/libgeph.so"
   # geph5-client is a binary crate, so cargo-ndk's -o jniLibs copy
   # (which collects cdylibs) does not apply; build through cargo-ndk
   # for its linker/NDK environment and take the binary from the
@@ -676,7 +674,7 @@ build_geph() {
       -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
       HOST_CC=cc HOST_CXX=c++ \
     ANDROID_NDK_HOME="$ndk" CARGO_TARGET_DIR="$work/target" \
-    cargo ndk -t arm64-v8a -t armeabi-v7a --platform 24 \
+    cargo ndk -t arm64-v8a --platform 24 \
       build --release --locked --features aws_lambda)
   local abi_target
   for abi in $CORE_ABIS; do
@@ -716,22 +714,17 @@ case "$TARGET" in
     jni="$ROOT/app/src/main/jniLibs"
     mkdir -p "$ROOT/app/libs" "$jni"
     cp "$(fetch zedcore zedcore.aar)" "$ROOT/app/libs/zedcore.aar"
-    for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+    for abi in $CORE_ABIS; do
       mkdir -p "$jni/$abi"
       for core in tor hev zedscan openconnect; do
         extract "$(fetch "$core" "$core-android-$abi.zip")" "$jni/$abi"
       done
-      # Upstream Aether has no 32-bit x86 Android build; that ABI simply
-      # ships without the core and the UI reports it unavailable there.
-      case "$abi" in
-        arm64-v8a) fetch_aether aether-android-arm64.tar.gz "$jni/$abi/libaether.so" ;;
-        armeabi-v7a) fetch_aether aether-android-armv7.tar.gz "$jni/$abi/libaether.so" ;;
-        x86_64) fetch_aether aether-android-x86_64.tar.gz "$jni/$abi/libaether.so" ;;
-        *) rm -f "$jni/$abi/libaether.so" ;;
-      esac
+      fetch_aether aether-android-arm64.tar.gz "$jni/$abi/libaether.so"
     done
     unpack "$(fetch zeptun zeptun-android-jniLibs.zip)" "$CACHE/zeptun-android"
     cp -r "$CACHE/zeptun-android/jniLibs/." "$jni/"
+    # The zeptun archive carries every ABI; keep only arm64-v8a.
+    rm -rf "$jni/armeabi-v7a" "$jni/x86" "$jni/x86_64"
     build_lantern "$jni"
     build_wstunnel "$jni"
     build_dnscore "$jni"

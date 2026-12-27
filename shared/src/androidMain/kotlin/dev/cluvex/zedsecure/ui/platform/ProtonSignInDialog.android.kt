@@ -65,6 +65,11 @@ actual fun ProtonSignInDialog(
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.mixedContentMode =
+                                android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            settings.safeBrowsingEnabled = true
                             userAgent = settings.userAgentString.orEmpty()
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
@@ -79,9 +84,15 @@ actual fun ProtonSignInDialog(
                                 }
 
                                 override fun onPageFinished(view: WebView?, visitedUrl: String?) {
-                                    val path = visitedUrl?.lowercase().orEmpty()
+                                    val uri = runCatching {
+                                        android.net.Uri.parse(visitedUrl.orEmpty())
+                                    }.getOrNull()
+                                    val path = uri?.path?.lowercase().orEmpty()
                                     // Signed-in account area (not a login step).
-                                    if ("account.protonvpn.com" in path &&
+                                    // Host and path are checked separately so a
+                                    // look-alike host or a query string cannot
+                                    // fake the account page.
+                                    if (uri?.host?.lowercase() == "account.protonvpn.com" &&
                                         "/login" !in path && "/signup" !in path &&
                                         "/reset" !in path && "/authorize" !in path &&
                                         "/verify" !in path && "/recovery" !in path
@@ -143,6 +154,11 @@ actual fun ProtonVerifyDialog(
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.mixedContentMode =
+                                android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            settings.safeBrowsingEnabled = true
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             addJavascriptInterface(
                                 object {

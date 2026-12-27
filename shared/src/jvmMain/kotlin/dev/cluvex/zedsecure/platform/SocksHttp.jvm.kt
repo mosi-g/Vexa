@@ -100,8 +100,14 @@ internal fun rawHttpViaSocks(
             append("Host: ").append(hostHeader).append("\r\n")
             headers.forEach { (key, value) ->
                 val lower = key.lowercase()
-                if (lower != "host" && lower != "connection" && lower != "content-length" && lower != "accept-encoding") {
-                    append(key).append(": ").append(value).append("\r\n")
+                // Header names/values can come from imported configs;
+                // never let CR/LF smuggle extra request lines.
+                val cleanKey = key.filter { it.code in 33..126 && it != ':' }
+                val cleanValue = value.replace("\r", " ").replace("\n", " ")
+                if (cleanKey.isNotEmpty() && lower != "host" && lower != "connection" &&
+                    lower != "content-length" && lower != "accept-encoding"
+                ) {
+                    append(cleanKey).append(": ").append(cleanValue).append("\r\n")
                 }
             }
             if (headers.keys.none { it.equals("accept", ignoreCase = true) }) append("Accept: */*\r\n")
@@ -136,10 +142,18 @@ internal fun rawHttpViaSocks(
         val location = responseHeaders["location"]
         if (code in 300..399 && code != 304 && location != null && redirects > 0) {
             val keep = code == 307 || code == 308
+            val next = uri.resolve(location)
+            // Do not leak credentials to a different host, or over a
+            // https -> http downgrade, when following a redirect.
+            val sameOrigin = next.host?.equals(host, ignoreCase = true) == true &&
+                !(https && !next.scheme.equals("https", ignoreCase = true))
+            val nextHeaders = if (sameOrigin) headers else headers.filterKeys {
+                it.lowercase() !in setOf("authorization", "cookie", "proxy-authorization")
+            }
             return rawHttpViaSocks(
                 method = if (keep) method else "GET",
-                url = uri.resolve(location).toString(),
-                headers = headers,
+                url = next.toString(),
+                headers = nextHeaders,
                 body = if (keep) body else null,
                 socksPort = socksPort,
                 connectTimeoutMs = connectTimeoutMs,

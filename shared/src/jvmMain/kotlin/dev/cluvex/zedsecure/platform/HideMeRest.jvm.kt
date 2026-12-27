@@ -66,6 +66,12 @@ internal actual suspend fun hideMeRestPost(
         }
         tls.soTimeout = READ_TIMEOUT_MS
         tls.startHandshake()
+        // The chain anchors to hide.me's root above; also require the
+        // leaf to name this exact host, so a certificate issued for a
+        // different hideservers.net name cannot impersonate it.
+        val verified = javax.net.ssl.HttpsURLConnection
+            .getDefaultHostnameVerifier().verify(hostname, tls.session)
+        if (!verified) throw IOException("hide.me certificate does not match $hostname")
         val payload = jsonBody.encodeToByteArray()
         val head = buildString {
             append("POST /v1.0.0/$action HTTP/1.1\r\n")
