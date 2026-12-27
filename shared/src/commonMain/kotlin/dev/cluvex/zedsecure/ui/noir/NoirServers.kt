@@ -1042,6 +1042,8 @@ fun NoirServersAddSheet(
                         )
                     }
                 }
+                val hideMe = accounts.filter { it.isHideMe }
+                if (hideMe.isEmpty()) {
                     add(
                         NoirServersAddEntry(
                             GlassIcons.LockShield, Res.string.hideme_add_title, onHideMe,

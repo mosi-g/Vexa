@@ -22,7 +22,7 @@ object PlayStore {
 enum class Distribution { PlayStore, GitHub, AppStore }
 
 object GitHubReleases {
-    const val REPO = "CluvexStudio/ZedSecure"
+    const val REPO = "mosi-g/Vexa"
 
     const val PROJECT_URL = "https://github.com/$REPO"
 
@@ -92,7 +92,9 @@ object UpdateChecker {
             name to url
         }.toMap()
         val apk = if (abis.isEmpty()) null else {
-            (abis.map { "ZedSecure-$version-$it.apk" } + "ZedSecure-$version-universal.apk")
+            (abis.flatMap { abi ->
+                listOf("Vexa-$version-$abi.apk", "ZedSecure+-$version-$abi.apk", "ZedSecure-$version-$abi.apk")
+            } + listOf("Vexa-$version-universal.apk", "ZedSecure+-$version-universal.apk", "ZedSecure-$version-universal.apk"))
                 .firstNotNullOfOrNull { assets[it] }
         }
         return UpdateInfo(

@@ -49,8 +49,6 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
-        // Vexa ships for arm64 only; do not package other ABIs from AARs.
-        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {

@@ -2201,8 +2201,6 @@ fun ServersScreen(
         )
     }
 
-    }
-
     if (showFirefox) {
         FirefoxSheet(
             repository = repository,
@@ -3345,6 +3343,8 @@ private fun GlassAddServerSheet(
                     )
                 }
             }
+            val firefox = accounts.filter { it.isFirefox }
+            if (firefox.isEmpty()) {
                 dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
                     accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_FIREFOX),
                     ios.orange(false), icons.Globe, onFirefox,
