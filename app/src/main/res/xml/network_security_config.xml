@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext policy.
+
+  Base: no cleartext for the platform HTTP stack (HttpURLConnection,
+  WebView). Every app-chosen endpoint (account APIs, update check,
+  geo/IP lookups, DoH presets, geo asset downloads, sign-in pages)
+  is https, and this makes a downgrade or an accidental http://
+  endpoint fail closed instead of leaking credentials/tokens.
+
+  Exceptions are only the destinations that are cleartext by design
+  and carry no credentials or body:
+    * www.gstatic.com — the classic generate_204 delay probe
+      (user-editable delay-test URL; the default is already https,
+      but the http form is the long-standing convention and the
+      probe is a bodyless GET whose only signal is timing/status).
+    * localhost / 127.0.0.1 — loopback only, for local engine/proxy
+      HTTP endpoints on the device itself.
+
+  Arbitrary user-entered http:// subscription hosts cannot be
+  allowlisted here (this file is static), so they are NOT covered
+  by an exception: the subscription fetch path handles an explicit
+  user-entered http:// URL with the app's raw HTTP client instead
+  of the platform stack (see Http.jvm.kt), which keeps those
+  subscriptions working as a deliberate, documented user choice
+  while everything else stays https-only. Native engine traffic
+  (sing-box/Xray/OpenVPN/…) uses raw sockets and was never governed
+  by this config; user http:// proxy/server endpoints inside a
+  tunnel config are unaffected.
+
+  Trust anchors: system CAs only (the platform default for
+  targetSdk >= 24, stated explicitly so it cannot drift).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">www.gstatic.com</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

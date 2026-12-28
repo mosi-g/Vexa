@@ -1,0 +1,23 @@
+# Dependency and GitHub Actions update proposals, including security
+# updates for known-vulnerable versions. Gradle support reads
+# gradle/libs.versions.toml; the github-actions ecosystem updates the
+# SHA-pinned action revisions in .github/workflows/ (keeping the version
+# comment in sync). Review every proposal like any other change — several
+# pins here are deliberately ahead of / matched to each other (AGP, Kotlin,
+# Compose), so grouped or blind bumps can break the build.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies, ci]
