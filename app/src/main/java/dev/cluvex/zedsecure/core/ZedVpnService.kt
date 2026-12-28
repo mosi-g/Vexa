@@ -2513,7 +2513,7 @@ class ZedVpnService : VpnService() {
         // exchange held the reconnect (and the kill-switch TUN)
         // indefinitely. Abandon the deferred on timeout; the
         // generation check keeps its result from ever starting.
-        val deferred = async(Dispatchers.IO) {
+        val deferred = scope.async(Dispatchers.IO) {
             runCatching { StartPlanner(this@ZedVpnService).planActive(allowProxyOnly = false) }
                 .getOrNull()
         }
