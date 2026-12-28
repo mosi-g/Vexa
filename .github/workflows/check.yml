@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: check
+  # Per-ref: a pull_request run must not cancel the main push check.
+  group: check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
