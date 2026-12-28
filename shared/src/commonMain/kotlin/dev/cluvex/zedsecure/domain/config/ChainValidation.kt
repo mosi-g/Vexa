@@ -139,8 +139,10 @@ object ChainValidation {
         }
         (opened.source as? ProfileSource.SingBox)?.let { src ->
             SingBoxJson.servers(src.json).firstOrNull()?.let { server ->
-                if (server.address.isNotBlank() && server.port > 0) {
-                    return "${server.label.lowercase()}://${server.address.trim().lowercase()}:${server.port}"
+                val host = server.address?.trim()?.lowercase().orEmpty()
+                val port = server.port ?: 0
+                if (host.isNotBlank() && port > 0) {
+                    return "${server.label.lowercase()}://$host:$port"
                 }
             }
         }
@@ -155,7 +157,7 @@ object ChainValidation {
         val opened = profile.unsealed()
         opened.linkServer?.let { return it.port }
         (opened.source as? ProfileSource.SingBox)?.let { src ->
-            SingBoxJson.servers(src.json).firstOrNull()?.let { return it.port.takeIf { p -> p > 0 } }
+            SingBoxJson.servers(src.json).firstOrNull()?.let { return it.port?.takeIf { p -> p > 0 } }
         }
         return opened.port.takeIf { it > 0 }
     }
