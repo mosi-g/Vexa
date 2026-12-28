@@ -463,8 +463,9 @@ internal object IosSingBox {
             ipv6 = settings.enableIpv6,
             device = settings.singBoxDeviceOptions(),
             lan = settings.lanShare(),
+            logLevel = settings.logLevel.value,
         ).json
-        return withoutAppRules(SingBoxConfigs.guardForDevice(prepared))
+        return withoutAppRules(SingBoxConfigs.guardForDevice(prepared, settings.logLevel.value))
     }
 
     private fun withoutAppRules(json: String): String {

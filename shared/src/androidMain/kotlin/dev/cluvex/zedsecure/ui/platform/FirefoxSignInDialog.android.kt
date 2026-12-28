@@ -67,6 +67,7 @@ actual fun FirefoxSignInDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                WebViewTunnelWarning()
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(480.dp),
                     factory = { context ->

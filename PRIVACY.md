@@ -1,0 +1,50 @@
+# Vexa Privacy Policy
+
+No account. No backend of ours. No analytics.
+
+## A client, not a VPN service
+
+Vexa connects to servers, subscriptions and networks that you add. We operate
+none of them, and your traffic never reaches us. Vexa is a fork of the
+open-source ZedSecure client; the source is at
+https://github.com/mosi-g/Vexa.
+
+## Stays on your device
+
+Configurations, credentials, settings, statistics and logs live in the app's
+private storage and are removed when you uninstall. Vault configurations are
+encrypted with AES-256-GCM, and stored sessions/secrets are encrypted with a
+key held in the Android Keystore where available.
+
+## Not collected
+
+The app contains no analytics, telemetry, crash reporting, advertising or
+tracking libraries, and there is no account to identify you by.
+
+## Optional features reach third parties
+
+The location lookup, the speed test (Cloudflare), routing-rule downloads
+(GitHub), the update check (GitHub Releases, or the Play listing for Play
+builds) and your chosen DNS or Tor infrastructure each connect out, and each
+of them sees your IP address. Account sign-ins (for example Proton, hide.me,
+Firefox/Mozilla, OpenConnect) contact those providers directly or through
+your active tunnel, according to the app's routing settings.
+
+## Installed-app list
+
+The per-app proxy reads your installed apps only to show you the list. It is
+read on the device and never transmitted; only your selection is saved.
+
+## Device ID
+
+The identifier shown in Settings is Android's ANDROID_ID. The app never sends
+it anywhere. It exists so someone can bind a locked Vault config to your
+device, if you choose to give it to them. OpenConnect servers never see it
+either: when one asks for a device ID, the app sends a random one made only
+for that server.
+
+## Honest limits
+
+A rooted or compromised device offers no guarantees. Your privacy also
+depends on the provider you chose. A VPN changes where your traffic appears
+from; it does not make you anonymous.

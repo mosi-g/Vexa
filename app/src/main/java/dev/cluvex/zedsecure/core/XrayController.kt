@@ -76,6 +76,25 @@ object XrayController {
         Thread({ runCatching { init(app) } }, "zed-core-init").apply { isDaemon = true }.start()
     }
 
+    /**
+     * Remember the context without loading the core, so [ready] can
+     * initialize lazily on first real use. App startup uses this
+     * instead of [warmUp]: opening the app no longer loads the Go
+     * core when the user may never connect.
+     */
+    fun rememberContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    /** Initialize the core now if it is not up yet (first ping or
+     * connect after a lazy startup). Returns whether it is ready. */
+    fun ensureInitialized(): Boolean = ready() != null
+
+    /** Whether the core environment exists yet. Direct Libv2ray
+     * callers that only report on a live core check this first so
+     * they do not load the core just to answer "nothing". */
+    val isInitialized: Boolean get() = initialized
+
     private fun ready(): CoreController? {
         if (!initialized) appContext?.let { runCatching { init(it) } }
         return controller

@@ -652,9 +652,15 @@ private fun probeDoh(server: DohPresets.Server): DohTestResult {
     fun attempt(): Long? {
         val started = dev.cluvex.zedsecure.platform.currentTimeMillis()
         val ok = runCatching {
+            // Through the tunnel SOCKS while a session is up
+            // (the timing then includes the tunnel), fail closed
+            // instead of probing direct; direct only when
+            // disconnected, which is what the test is for.
             dev.cluvex.zedsecure.platform.httpGetResponse(
                 server.url + separator + "dns=" + encoded,
                 userAgent = "ZedSecurePlus",
+                socksPort = dev.cluvex.zedsecure.core.VpnManager
+                    .sensitiveSocksPort("DoH test"),
                 connectTimeoutMs = 6_000,
                 readTimeoutMs = 8_000,
             ).code == 200

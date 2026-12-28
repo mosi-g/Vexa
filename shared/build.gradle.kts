@@ -81,6 +81,20 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.swing)
             }
         }
+        val commonTest = getByName("commonTest") {
+            dependencies {
+                implementation(kotlin("test"))
+            }
+        }
+        // The JVM (desktop) target is where commonTest runs in CI
+        // (:shared:desktopTest); it needs the JUnit 5 variant.
+        getByName("desktopTest") {
+            dependsOn(commonTest)
+            dependencies {
+                implementation(kotlin("test-junit5"))
+                implementation("org.junit.platform:junit-platform-launcher")
+            }
+        }
         if (iosTargets) {
             val iosMain = create("iosMain") {
                 dependsOn(getByName("commonMain"))

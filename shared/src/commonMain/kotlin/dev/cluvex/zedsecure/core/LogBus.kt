@@ -1,5 +1,6 @@
 package dev.cluvex.zedsecure.core
 
+import dev.cluvex.zedsecure.platform.Guard
 import dev.cluvex.zedsecure.platform.currentTimeMillis
 import dev.cluvex.zedsecure.platform.localOffsetMillis
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,18 @@ object LogBus {
     var source: ((active: Boolean) -> Unit)? = null
 
     private var watchers = 0
+
+    // Entries added while nobody is watching the log sheet. Publishing
+    // every line used to copy the whole (up to 3,000-entry) list per
+    // line even with the sheet closed; now unwatched lines only append
+    // here and are merged into [entries] on attach/snapshot/recent, or
+    // when the buffer itself grows past the capacity slack (which also
+    // bounds memory). While watched, publishing is immediate, exactly
+    // as before. The only [entries] collector is the log sheet, which
+    // attaches before collecting.
+    private val pending = ArrayList<LogEntry>()
+
+    private val guard = Guard()
 
     private val _ownTags = MutableStateFlow<Set<String>>(emptySet())
     val ownTags: StateFlow<Set<String>> = _ownTags.asStateFlow()
@@ -66,15 +79,37 @@ object LogBus {
 
     fun add(newEntries: List<LogEntry>) {
         if (newEntries.isEmpty()) return
-        _entries.update { prev ->
-            val incoming = newEntries.sortedBy { it.time }
-            val merged = if (prev.isEmpty() || incoming.first().time >= prev.last().time) {
-                prev + incoming
+        guard.locked {
+            if (watchers > 0) {
+                flushLocked()
+                publishLocked(newEntries.sortedBy { it.time })
             } else {
-                merge(prev, incoming)
+                pending += newEntries
+                if (pending.size > CAPACITY + SLACK) flushLocked()
             }
-            if (merged.size > CAPACITY + SLACK) merged.subList(merged.size - CAPACITY, merged.size) else merged
         }
+    }
+
+    /** Merge [pending] into the published list. Caller holds [guard]. */
+    private fun flushLocked() {
+        if (pending.isEmpty()) return
+        val incoming = pending.sortedBy { it.time }
+        pending.clear()
+        publishLocked(incoming)
+    }
+
+    /** Caller holds [guard]; [incoming] is sorted by time. */
+    private fun publishLocked(incoming: List<LogEntry>) {
+        val prev = _entries.value
+        val merged = if (prev.isEmpty() || incoming.first().time >= prev.last().time) {
+            prev + incoming
+        } else {
+            merge(prev, incoming)
+        }
+        // toList(), not subList(): a subList view would keep the whole
+        // pre-trim backing list alive.
+        _entries.value =
+            if (merged.size > CAPACITY + SLACK) merged.subList(merged.size - CAPACITY, merged.size).toList() else merged
     }
 
     private fun merge(a: List<LogEntry>, b: List<LogEntry>): List<LogEntry> {
@@ -105,17 +140,27 @@ object LogBus {
     }
 
     fun attach() {
-        watchers++
-        if (watchers == 1) source?.invoke(true)
+        val first = guard.locked {
+            watchers++
+            if (watchers == 1) flushLocked()
+            watchers == 1
+        }
+        if (first) source?.invoke(true)
     }
 
     fun detach() {
-        if (watchers > 0) watchers--
-        if (watchers == 0) source?.invoke(false)
+        val last = guard.locked {
+            if (watchers > 0) watchers--
+            watchers == 0
+        }
+        if (last) source?.invoke(false)
     }
 
     fun clear() {
-        _entries.value = emptyList()
+        guard.locked {
+            pending.clear()
+            _entries.value = emptyList()
+        }
     }
 
     fun render(entry: LogEntry): String = "${clock(entry.time)} ${entry.level}/${entry.source.name}: ${entry.text}"
@@ -132,7 +177,13 @@ object LogBus {
 
     private fun pad(v: Long): String = v.toString().padStart(2, '0')
 
-    fun snapshot(): String = _entries.value.joinToString("\n") { render(it) }
+    fun snapshot(): String = published().joinToString("\n") { render(it) }
 
-    fun recent(count: Int): List<String> = _entries.value.takeLast(count).map { render(it) }
+    fun recent(count: Int): List<String> = published().takeLast(count).map { render(it) }
+
+    /** The published list, flushing any unwatched buffer first. */
+    private fun published(): List<LogEntry> = guard.locked {
+        flushLocked()
+        _entries.value
+    }
 }

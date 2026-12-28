@@ -9,13 +9,18 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 object PlayStore {
-    const val PACKAGE = "com.zedsecureplus.vpn"
+    const val PACKAGE = "com.vexa.vpn"
 
     const val MARKET_URL = "market://details?id=$PACKAGE"
     const val WEB_URL = "https://play.google.com/store/apps/details?id=$PACKAGE"
 
     fun listingUrl(lang: String): String = "$WEB_URL&hl=$lang"
 
+    // Upstream (ZedSecure) Play signing cert, kept only so builds signed by
+    // upstream still detect as PlayStore distribution. Vexa's own Play cert
+    // is not known yet: Vexa GitHub/release builds won't match this and
+    // correctly detect as Distribution.GitHub. Replace with Vexa's Play
+    // app-signing cert SHA-256 when/if Vexa is published on Play.
     const val SIGNING_CERT_SHA256 = "4a54234609158a2cbb07b30f024751c236dbcf55242aed7b0fd1cd3a7d0d98ec"
 }
 
@@ -54,10 +59,24 @@ object UpdateChecker {
         abis: List<String>,
         socksPort: Int?,
         lang: String,
-    ): UpdateInfo? = when (distribution) {
-        Distribution.PlayStore -> fetchFromPlay(socksPort, lang)
-        Distribution.GitHub -> fetchFromGitHub(abis, socksPort)
-        Distribution.AppStore -> null
+    ): UpdateInfo? {
+        // The route is resolved here, not trusted from the caller:
+        // while a session is up the check goes through its SOCKS
+        // and fails closed (returns null) instead of revealing
+        // the real IP to GitHub/Play; direct only when no session
+        // is active or the tunnel carries this app itself.
+        val routePort = when (val route = dev.cluvex.zedsecure.core.VpnManager.appTrafficRoute()) {
+            is dev.cluvex.zedsecure.core.VpnManager.AppTrafficRoute.ViaSocks -> route.port
+            dev.cluvex.zedsecure.core.VpnManager.AppTrafficRoute.Direct,
+            dev.cluvex.zedsecure.core.VpnManager.AppTrafficRoute.TunneledSelf,
+            -> null
+            is dev.cluvex.zedsecure.core.VpnManager.AppTrafficRoute.Blocked -> return null
+        }
+        return when (distribution) {
+            Distribution.PlayStore -> fetchFromPlay(routePort, lang)
+            Distribution.GitHub -> fetchFromGitHub(abis, routePort)
+            Distribution.AppStore -> null
+        }
     }
 
     private suspend fun fetchFromGitHub(abis: List<String>, socksPort: Int?): UpdateInfo? = runCatching {

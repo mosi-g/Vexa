@@ -186,12 +186,20 @@ object AmneziaWarpApi {
      * block pages, never on a real Cloudflare answer such as 429.
      */
     suspend fun register(onHost: (String) -> Unit = {}): AmneziaWarpIdentity {
+        // Registration links this install's device id/token to the
+        // source IP: through the tunnel SOCKS when a session is
+        // up, fail closed; direct only when disconnected.
+        val socksPort = try {
+            dev.cluvex.zedsecure.core.VpnManager.sensitiveSocksPort("WARP registration")
+        } catch (e: IllegalStateException) {
+            throw AmneziaWarpException(AmneziaWarpException.Error.NETWORK, e.message.orEmpty())
+        }
         val keys = WireGuardKeys.generate()
         var lastError = "unknown"
         for (host in HOSTS) {
             onHost(host)
             try {
-                return attemptHost(host, keys)
+                return attemptHost(host, keys, socksPort)
             } catch (e: AmneziaWarpException) {
                 if (e.error != AmneziaWarpException.Error.NETWORK) throw e
                 lastError = e.message.orEmpty()
@@ -206,6 +214,7 @@ object AmneziaWarpApi {
     private suspend fun attemptHost(
         host: String,
         keys: WireGuardKeys.KeyPair,
+        socksPort: Int?,
     ): AmneziaWarpIdentity {
         val payload = buildJsonObject {
             put("key", keys.publicKey)
@@ -224,6 +233,7 @@ object AmneziaWarpApi {
                 "POST", "https://$host/$API_VERSION/reg",
                 headers(), payload,
                 connectTimeoutMs = 8_000, readTimeoutMs = 10_000,
+                socksPort = socksPort,
             )
         } catch (e: Exception) {
             throw AmneziaWarpException(
@@ -257,12 +267,13 @@ object AmneziaWarpApi {
             )
         // Best effort: enable WARP and refresh on the host that
         // answered. Failure does not invalidate the identity.
-        return enableAndRefresh(host, identity) ?: identity
+        return enableAndRefresh(host, identity, socksPort) ?: identity
     }
 
     private suspend fun enableAndRefresh(
         host: String,
         identity: AmneziaWarpIdentity,
+        socksPort: Int?,
     ): AmneziaWarpIdentity? {
         if (identity.deviceId.isBlank() || identity.token.isBlank()) return null
         return runCatching {
@@ -271,11 +282,13 @@ object AmneziaWarpApi {
                 "https://$host/$API_VERSION/reg/${identity.deviceId}",
                 auth, """{"warp_enabled":true}""",
                 connectTimeoutMs = 8_000, readTimeoutMs = 10_000,
+                socksPort = socksPort,
             )
             val response = httpJson(
                 "GET", "https://$host/$API_VERSION/reg/${identity.deviceId}",
                 auth, null,
                 connectTimeoutMs = 8_000, readTimeoutMs = 10_000,
+                socksPort = socksPort,
             )
             if (response.code !in 200..299) return@runCatching null
             parseIdentity(

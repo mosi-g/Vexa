@@ -1,5 +1,6 @@
 package dev.cluvex.zedsecure.domain.config
 
+import dev.cluvex.zedsecure.core.VpnManager
 import dev.cluvex.zedsecure.platform.ed25519PublicKey
 import dev.cluvex.zedsecure.platform.httpJson
 import dev.cluvex.zedsecure.platform.secureRandomBytes
@@ -177,7 +178,14 @@ class ProtonApi {
             headers["x-pm-human-verification-token-type"] = verification.second
         }
         val response = try {
-            httpJson(method, "$GUEST_BASE/$path", headers, body)
+            // Account traffic: through the tunnel SOCKS when a
+            // session is up, fail closed instead of leaking the
+            // real IP to Proton; direct only when disconnected
+            // (or when the tunnel carries this app itself).
+            httpJson(
+                method, "$GUEST_BASE/$path", headers, body,
+                socksPort = VpnManager.sensitiveSocksPort("Proton account request"),
+            )
         } catch (e: Exception) {
             throw ProtonException(ProtonError.NETWORK, e.message.orEmpty())
         }
@@ -407,6 +415,7 @@ class ProtonApi {
                     "Content-Type" to "application/json;charset=utf-8",
                 ),
                 body = body,
+                socksPort = VpnManager.sensitiveSocksPort("Proton account request"),
             )
         } catch (e: Exception) {
             throw ProtonException(ProtonError.NETWORK, e.message.orEmpty())

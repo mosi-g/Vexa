@@ -3,7 +3,6 @@ package dev.cluvex.zedsecure.desktop.core
 import dev.cluvex.zedsecure.core.VpnManager
 import dev.cluvex.zedsecure.data.assets.GeoAsset
 import dev.cluvex.zedsecure.data.assets.GeoAssets
-import dev.cluvex.zedsecure.domain.model.ConnectionState
 import dev.cluvex.zedsecure.domain.model.GeoFilesSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,12 +47,15 @@ object DesktopGeoAssets : GeoAssets {
     }
 
     private fun download(url: String, target: File) {
-        val socks = VpnManager.activeSocksPort.takeIf { VpnManager.status.value.state == ConnectionState.Connected }
+        // Fail closed while a session is up: no silent direct
+        // retry that would reveal the real IP to the download
+        // host. Direct only when no session is active.
+        val socks = VpnManager.sensitiveSocksPort("Geo download")
         if (socks != null) {
-            val proxied = runCatching { download(url, target, Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", socks))) }
-            if (proxied.isSuccess) return
+            download(url, target, Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", socks)))
+        } else {
+            download(url, target, Proxy.NO_PROXY)
         }
-        download(url, target, Proxy.NO_PROXY)
     }
 
     private fun download(url: String, target: File, proxy: Proxy) {

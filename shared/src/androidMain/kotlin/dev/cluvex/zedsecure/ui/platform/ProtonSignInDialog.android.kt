@@ -6,6 +6,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,7 +59,9 @@ actual fun ProtonSignInDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Box(Modifier.fillMaxWidth().height(520.dp)) {
+            Column {
+                WebViewTunnelWarning()
+                Box(Modifier.fillMaxWidth().height(520.dp)) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -105,6 +108,7 @@ actual fun ProtonSignInDialog(
                         }
                     },
                 )
+                }
             }
         },
         confirmButton = {
@@ -147,7 +151,9 @@ actual fun ProtonVerifyDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Box(Modifier.fillMaxWidth().height(520.dp)) {
+            Column {
+                WebViewTunnelWarning()
+                Box(Modifier.fillMaxWidth().height(520.dp)) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -211,6 +217,7 @@ actual fun ProtonVerifyDialog(
                         }
                     },
                 )
+                }
             }
         },
         confirmButton = {},

@@ -1,5 +1,4 @@
 import java.io.FileInputStream
-import java.util.Base64
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -17,21 +16,15 @@ val keystoreProperties = Properties().apply {
 }
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 
-// Fixed debug signing: CI runners each generated a fresh debug key, so every
-// build had a different signature and could not install over the previous one
-// (wiping app data / logins). The debug keystore is kept base64 in the repo
-// (debug.keystore.b64, standard android/androiddebugkey credentials — debug
-// only, never for release) and decoded here so every debug build, local or
-// CI, is signed with the same key and installs over the last. Decoded next
-// to the .b64 (gitignored via *.keystore), not into build/: a `clean` in the
-// same invocation would delete a build/ copy after configuration wrote it,
-// leaving signing validation with a missing keystore.
-val debugKeystoreFile = layout.projectDirectory.file("debug.keystore").asFile.apply {
-    writeBytes(
-        Base64.getMimeDecoder()
-            .decode(file("debug.keystore.b64").readText())
-    )
-}
+// Debug signing: no keystore is kept in the repo. If a local/CI-generated
+// app/debug.keystore exists (gitignored via *.keystore; CI generates an
+// ephemeral one per run, see debug-apk.yml), it is used so that run's APKs
+// share one signature. Otherwise AGP's default debug signing applies.
+// Trade-off vs the old in-repo key: debug builds from different CI runs no
+// longer install over each other (signature differs) — uninstall first or
+// keep your own local debug.keystore for install-over testing.
+val debugKeystoreFile = layout.projectDirectory.file("debug.keystore").asFile
+    .takeIf { it.exists() }
 
 android {
     namespace = "dev.cluvex.zedsecure"
@@ -52,14 +45,17 @@ android {
     }
 
     signingConfigs {
-        getByName("debug") {
-            storeFile = debugKeystoreFile
-            // The decoded keystore is PKCS12; AGP defaults storeType to
-            // JKS, which cannot read it and fails validateSigningDebug.
-            storeType = "pkcs12"
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (debugKeystoreFile != null) {
+            getByName("debug") {
+                storeFile = debugKeystoreFile
+                // keytool-generated keystores are PKCS12; AGP defaults
+                // storeType to JKS, which cannot read them and fails
+                // validateSigningDebug.
+                storeType = "pkcs12"
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
         if (hasReleaseKeystore) {
             create("release") {

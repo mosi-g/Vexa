@@ -118,6 +118,12 @@ interface Platform {
 
     fun openBatteryOptimizationSettings() {}
 
+    /** Android only: always-on VPN + "Block connections without VPN" live in
+     *  system VPN settings; the app can guide there but cannot toggle them. */
+    val supportsVpnLockdownGuidance: Boolean get() = false
+
+    fun openVpnSettings() {}
+
     val distribution: Distribution get() = Distribution.GitHub
 
     val deviceAbis: List<String> get() = emptyList()

@@ -13,12 +13,18 @@ object DohProbe {
     suspend fun resolve(server: String, host: String, timeoutMs: Int = 8_000): Result<List<String>> {
         val url = if (server.startsWith("http", ignoreCase = true)) server else "https://$server/dns-query"
         val response = runCatching {
+            // The queried name is the sensitive part: through the
+            // tunnel SOCKS while a session is up, fail closed;
+            // direct only when disconnected (testing the DoH
+            // server's own reachability).
             httpJson(
                 method = "GET",
                 url = "$url?name=$host&type=A",
                 headers = mapOf("accept" to "application/dns-json"),
                 body = null,
                 readTimeoutMs = timeoutMs,
+                socksPort = dev.cluvex.zedsecure.core.VpnManager
+                    .sensitiveSocksPort("DoH probe"),
             )
         }.getOrElse { return Result.failure(IllegalStateException("$url did not answer: ${it.message}")) }
 

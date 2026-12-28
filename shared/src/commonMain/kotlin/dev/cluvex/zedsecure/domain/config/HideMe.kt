@@ -50,10 +50,15 @@ import kotlinx.serialization.json.longOrNull
  * decides what the account may use.
  *
  * Bootstrap: api.hide.me and the REST endpoints may be filtered
- * on the direct path. Every call first tries direct, then
- * through the local SOCKS5 of an already-running engine when one
- * is up; if neither reaches hide.me the error says to connect
- * with another engine (e.g. Aether) first and refresh.
+ * on the direct path. While no tunnel is up, calls try direct
+ * first, then the local SOCKS5 of an already-running engine.
+ * Once a tunnel is connected, account and key-exchange traffic
+ * goes through that tunnel's SOCKS only and fails closed — no
+ * silent direct retry that would link the real IP to the
+ * hide.me account. The connect path itself (planning, guest
+ * recreation, kill-switch retry) is the bootstrap exception:
+ * with no live tunnel it must reach hide.me direct or there is
+ * nothing to connect with.
  */
 @Serializable
 data class HideMeProfile(
@@ -167,6 +172,13 @@ object HideMeSessions {
 
 @OptIn(ExperimentalEncodingApi::class)
 class HideMeApi {
+    /**
+     * True only on the connect path ([connect]): engine bootstrap
+     * that may reach hide.me direct while no tunnel is live.
+     * Account flows leave this false and fail closed instead.
+     */
+    private var bootstrap = false
+
     companion object {
         private const val API_BASE = "https://api.hide.me"
         private const val USER_AGENT = "HIDE.ME.LINUX.CLI-0.9.15"
@@ -212,10 +224,31 @@ class HideMeApi {
     }
 
     // ── Bootstrap-aware transport ───────────────────────────────────
-    // Direct first; if that cannot reach hide.me and another
-    // engine is already running, its local SOCKS5 carries the
-    // request. HTTP answers are never retried through the proxy:
-    // the server was reached and answered.
+    // Connected: SOCKS only, fail closed (or direct when the
+    // tunnel carries this app itself). Not connected: direct
+    // first, then a running engine's SOCKS — api.hide.me may be
+    // filtered direct, and the connect path has no tunnel yet.
+    // Account flows while a session is connecting / held fail
+    // closed; only [bootstrap] (the connect path) may go direct
+    // then, because it is creating the tunnel. HTTP answers are
+    // never retried on another path: the server answered.
+
+    /** Ordered SOCKS ports to try; null entry = direct. */
+    private fun transportPaths(): List<Int?> = when (val route = VpnManager.appTrafficRoute()) {
+        is VpnManager.AppTrafficRoute.ViaSocks -> listOf(route.port)
+        VpnManager.AppTrafficRoute.TunneledSelf -> listOf(null)
+        VpnManager.AppTrafficRoute.Direct ->
+            listOfNotNull(null, VpnManager.activeSocksPort?.takeIf { it > 0 })
+        is VpnManager.AppTrafficRoute.Blocked -> {
+            if (!bootstrap) {
+                throw HideMeException(
+                    HideMeError.BOOTSTRAP, 0,
+                    "hide.me request blocked: VPN is ${route.state} but no tunnel proxy is available",
+                )
+            }
+            listOfNotNull(null, VpnManager.activeSocksPort?.takeIf { it > 0 })
+        }
+    }
 
     private suspend fun apiCall(
         method: String,
@@ -227,32 +260,24 @@ class HideMeApi {
         // read timeout, and this call sits on the connect path
         // (guest recreation during planning) — on a filtered
         // network that held the connect button for minutes.
-        try {
-            return httpJson(
-                method, url, headers, body,
-                connectTimeoutMs = 10_000, readTimeoutMs = 15_000,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val socks = VpnManager.activeSocksPort
-                ?: throw HideMeException(
-                    HideMeError.BOOTSTRAP, 0, e.message ?: "api.hide.me unreachable",
-                )
-            return try {
-                httpJson(
+        var lastError: Exception? = null
+        for (socks in transportPaths()) {
+            try {
+                return httpJson(
                     method, url, headers, body,
                     connectTimeoutMs = 10_000, readTimeoutMs = 15_000,
                     socksPort = socks,
                 )
-            } catch (e2: CancellationException) {
-                throw e2
-            } catch (e2: Exception) {
-                throw HideMeException(
-                    HideMeError.BOOTSTRAP, 0, e2.message ?: "api.hide.me unreachable",
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
             }
         }
+        throw HideMeException(
+            HideMeError.BOOTSTRAP, 0,
+            lastError?.message ?: "api.hide.me unreachable",
+        )
     }
 
     private suspend fun restCall(
@@ -261,22 +286,9 @@ class HideMeApi {
         jsonBody: String,
     ): Pair<String, Int> {
         var lastError: Exception? = null
-        // 432 is the documented endpoint; 430 is the documented
-        // alternative (EC keys) when 432 is unreachable.
-        for (port in intArrayOf(432, 430)) {
-            try {
-                val response = hideMeRestPost(server.hostname, port, action, jsonBody, null)
-                return restBody(response) to port
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: HideMeException) {
-                throw e // server answered; do not retry
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        val socks = VpnManager.activeSocksPort
-        if (socks != null) {
+        for (socks in transportPaths()) {
+            // 432 is the documented endpoint; 430 is the documented
+            // alternative (EC keys) when 432 is unreachable.
             for (port in intArrayOf(432, 430)) {
                 try {
                     val response = hideMeRestPost(server.hostname, port, action, jsonBody, socks)
@@ -284,7 +296,7 @@ class HideMeApi {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: HideMeException) {
-                    throw e
+                    throw e // server answered; do not retry
                 } catch (e: Exception) {
                     lastError = e
                 }
@@ -498,6 +510,7 @@ class HideMeApi {
         subscriptionId: String,
         profileId: String,
     ): HideMeConnectOutcome {
+        bootstrap = true
         var auth = stored
         try {
             return exchange(auth, server, subscriptionId, profileId)
@@ -607,8 +620,11 @@ class HideMeApi {
             "host" to session.hostLabel,
             "sessionToken" to session.sessionToken,
         )
-        // The port the session was opened on first, then the
-        // other documented one; direct, then via a running engine.
+        // Engine-control teardown, deliberately direct first (then
+        // via a running engine): the tunnel this session ran on is
+        // stopping, so routing the close through it is unreliable,
+        // and the session token is worthless once closed. The port
+        // the session was opened on first, then the other one.
         var lastError: Exception? = null
         for (port in intArrayOf(session.port, if (session.port == 432) 430 else 432)) {
             for (socks in listOf(null, VpnManager.activeSocksPort)) {

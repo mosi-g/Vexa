@@ -138,6 +138,22 @@ class FirefoxApi {
             "Content-Type" to "application/json",
         ) + extra
 
+    /**
+     * SOCKS port for account traffic: through the tunnel when a
+     * session is up, fail closed instead of linking the real IP
+     * to the Mozilla account; direct only when disconnected (or
+     * when the tunnel carries this app itself). Engine bootstrap
+     * ([passFor], renewing the ProxyPass the data plane runs on)
+     * is the exception: it must stay direct, because routing it
+     * through the tunnel it keeps alive would deadlock renewal
+     * when the pass expires.
+     */
+    private fun accountSocks(): Int? = try {
+        dev.cluvex.zedsecure.core.VpnManager.sensitiveSocksPort("Firefox account request")
+    } catch (e: IllegalStateException) {
+        throw FirefoxException(FirefoxError.NETWORK, 0, e.message.orEmpty())
+    }
+
     // ── FxA ─────────────────────────────────────────────────────────
 
     /** True once the browser session finished its verification step. */
@@ -147,6 +163,7 @@ class FirefoxApi {
             "GET", url,
             headers(mapOf("Authorization" to hawkHeader("GET", url, sessionToken, ""))),
             null,
+            socksPort = accountSocks(),
         )
         if (response.code != 200) throw fxaError(response.code, response.body)
         return parseObject(response.body)?.bool("verified") == true
@@ -159,6 +176,7 @@ class FirefoxApi {
      * host, then the PKCE authorization-code flow.
      */
     suspend fun exchangeSession(sessionToken: String, email: String): FirefoxStoredAuth {
+        val socksPort = accountSocks()
         val body = jsonBody(
             "client_id" to CLIENT_ID,
             "grant_type" to "fxa-credentials",
@@ -171,18 +189,20 @@ class FirefoxApi {
                 "POST", url,
                 headers(mapOf("Authorization" to hawkHeader("POST", url, sessionToken, body))),
                 body,
+                socksPort = socksPort,
             )
             if (response.code == 200) {
                 return authOf(email, parseTokens(response.body, null))
             }
             last = fxaError(response.code, response.body)
         }
-        return authOf(email, exchangeViaCode(sessionToken, last))
+        return authOf(email, exchangeViaCode(sessionToken, last, socksPort))
     }
 
     private suspend fun exchangeViaCode(
         sessionToken: String,
         previous: FirefoxException?,
+        socksPort: Int?,
     ): FirefoxTokens {
         fun b64(bytes: ByteArray): String =
             Base64.UrlSafe.encode(bytes).trimEnd('=')
@@ -203,6 +223,7 @@ class FirefoxApi {
             "POST", authUrl,
             headers(mapOf("Authorization" to hawkHeader("POST", authUrl, sessionToken, authBody))),
             authBody,
+            socksPort = socksPort,
         )
         if (authResponse.code != 200) {
             throw previous ?: fxaError(authResponse.code, authResponse.body)
@@ -219,22 +240,22 @@ class FirefoxApi {
             "code_verifier" to verifier,
         )
         for (url in listOf(OAUTH_HOST, "$FXA_BASE/oauth/token")) {
-            val response = httpJson("POST", url, headers(), tokenBody)
+            val response = httpJson("POST", url, headers(), tokenBody, socksPort = socksPort)
             if (response.code == 200) return parseTokens(response.body, null)
         }
         throw previous ?: FirefoxException(FirefoxError.NETWORK, 406, "oauth token refused")
     }
 
-    private suspend fun refreshTokens(refreshToken: String): FirefoxTokens {
+    private suspend fun refreshTokens(refreshToken: String, socksPort: Int?): FirefoxTokens {
         val body = jsonBody(
             "client_id" to CLIENT_ID,
             "grant_type" to "refresh_token",
             "refresh_token" to refreshToken,
             "scope" to SCOPE,
         )
-        var response = httpJson("POST", "$FXA_BASE/oauth/token", headers(), body)
+        var response = httpJson("POST", "$FXA_BASE/oauth/token", headers(), body, socksPort = socksPort)
         if (response.code == 406) {
-            val fallback = httpJson("POST", OAUTH_HOST, headers(), body)
+            val fallback = httpJson("POST", OAUTH_HOST, headers(), body, socksPort = socksPort)
             if (fallback.code == 200) response = fallback
         }
         if (response.code != 200) throw fxaError(response.code, response.body)
@@ -343,11 +364,11 @@ class FirefoxApi {
      * via [FirefoxException] status so it can refresh/activate.
      */
     suspend fun fetchPass(accessToken: String): Pair<String, FirefoxQuota?> {
-        val pass = guardianPass(accessToken)
+        val pass = guardianPass(accessToken, accountSocks())
         return pass.token to pass.quota
     }
 
-    private suspend fun guardianPass(accessToken: String): FirefoxPass {
+    private suspend fun guardianPass(accessToken: String, socksPort: Int?): FirefoxPass {
         var lastStatus = 0
         for (path in listOf("/api/v1/fpn/token", "//api/v1/fpn/token")) {
             val response = httpJson(
@@ -359,6 +380,7 @@ class FirefoxApi {
                     ),
                 ),
                 null,
+                socksPort = socksPort,
             )
             lastStatus = response.code
             if (response.code == 200) {
@@ -375,12 +397,13 @@ class FirefoxApi {
         throw FirefoxException(FirefoxError.REGION, lastStatus, "Guardian refused this region")
     }
 
-    private suspend fun guardianActivate(accessToken: String) {
+    private suspend fun guardianActivate(accessToken: String, socksPort: Int?) {
         for (path in listOf("/api/v1/fpn/activate", "//api/v1/fpn/activate")) {
             val response = httpJson(
                 "POST", GUARDIAN + path,
                 headers(mapOf("Authorization" to "Bearer $accessToken")),
                 "",
+                socksPort = socksPort,
             )
             if (response.code == 200) return
             if (response.code != 451) throw guardianError(response.code, response.headers)
@@ -418,8 +441,10 @@ class FirefoxApi {
 
     // ── Servers + account refresh ───────────────────────────────────
 
-    suspend fun fetchServers(): List<FirefoxProfile> {
-        val response = httpJson("GET", SERVER_LIST, headers(), null)
+    suspend fun fetchServers(): List<FirefoxProfile> = fetchServers(accountSocks())
+
+    private suspend fun fetchServers(socksPort: Int?): List<FirefoxProfile> {
+        val response = httpJson("GET", SERVER_LIST, headers(), null, socksPort = socksPort)
         if (response.code != 200) {
             throw FirefoxException(FirefoxError.NETWORK, response.code, "server list")
         }
@@ -482,28 +507,29 @@ class FirefoxApi {
      * cache; the caller seals it back.
      */
     suspend fun fetchAccount(stored: FirefoxStoredAuth): FirefoxAccountResult {
+        val socksPort = accountSocks()
         var auth = stored
         if (!auth.accessFresh) {
-            auth = authOf(auth.email, refreshTokens(auth.refreshToken))
+            auth = authOf(auth.email, refreshTokens(auth.refreshToken, socksPort))
                 .copy(quota = auth.quota)
         }
         val quota = try {
-            guardianPass(auth.accessToken).quota
+            guardianPass(auth.accessToken, socksPort).quota
         } catch (e: FirefoxException) {
             when (e.status) {
                 403 -> {
-                    guardianActivate(auth.accessToken)
-                    guardianPass(auth.accessToken).quota
+                    guardianActivate(auth.accessToken, socksPort)
+                    guardianPass(auth.accessToken, socksPort).quota
                 }
                 401 -> {
-                    auth = authOf(auth.email, refreshTokens(auth.refreshToken))
+                    auth = authOf(auth.email, refreshTokens(auth.refreshToken, socksPort))
                         .copy(quota = auth.quota)
-                    guardianPass(auth.accessToken).quota
+                    guardianPass(auth.accessToken, socksPort).quota
                 }
                 else -> throw e
             }
         }
-        val servers = fetchServers()
+        val servers = fetchServers(socksPort)
         if (servers.isEmpty()) {
             throw FirefoxException(FirefoxError.CONFIG, 0, "no servers returned")
         }
@@ -518,23 +544,23 @@ class FirefoxApi {
     suspend fun passFor(stored: FirefoxStoredAuth): Pair<FirefoxStoredAuth, String> {
         var auth = stored
         if (!auth.accessFresh) {
-            auth = authOf(auth.email, refreshTokens(auth.refreshToken))
+            auth = authOf(auth.email, refreshTokens(auth.refreshToken, null))
                 .copy(quota = auth.quota)
         }
         return try {
-            val pass = guardianPass(auth.accessToken)
+            val pass = guardianPass(auth.accessToken, null)
             auth.copy(quota = pass.quota ?: auth.quota) to pass.token
         } catch (e: FirefoxException) {
             when (e.status) {
                 403 -> {
-                    guardianActivate(auth.accessToken)
-                    val pass = guardianPass(auth.accessToken)
+                    guardianActivate(auth.accessToken, null)
+                    val pass = guardianPass(auth.accessToken, null)
                     auth.copy(quota = pass.quota ?: auth.quota) to pass.token
                 }
                 401 -> {
-                    auth = authOf(auth.email, refreshTokens(auth.refreshToken))
+                    auth = authOf(auth.email, refreshTokens(auth.refreshToken, null))
                         .copy(quota = auth.quota)
-                    val pass = guardianPass(auth.accessToken)
+                    val pass = guardianPass(auth.accessToken, null)
                     auth.copy(quota = pass.quota ?: auth.quota) to pass.token
                 }
                 else -> throw e

@@ -153,6 +153,9 @@ class ZedVpnService : VpnService() {
         watchScreen()
 
         XrayController.warmUp(this)
+        // The stats loop slows down while the app is backgrounded;
+        // tick at once when it returns so the UI is not stale.
+        VpnManager.onAppForegrounded = { statsWake.trySend(Unit) }
         XrayController.onCoreShutdown = { onTunnelFailed(null) }
         FrontCore.onLost = { onTunnelFailed(null) }
     }
@@ -1664,7 +1667,10 @@ class ZedVpnService : VpnService() {
                 lastTickAt = now
                 elapsed = ((now - startedAt) / 1000).toInt()
                 val awake = runCatching { powerManager.isInteractive }.getOrDefault(true)
-                val cadence = dev.cluvex.zedsecure.domain.power.PowerPolicy.cadence(screenOn = awake)
+                val cadence = dev.cluvex.zedsecure.domain.power.PowerPolicy.cadence(
+                    screenOn = awake,
+                    appForeground = VpnManager.appInForeground,
+                )
                 waitMs = cadence.tickMs
 
                 val pollEvery = cadence.autoPollSeconds
@@ -2185,6 +2191,9 @@ class ZedVpnService : VpnService() {
 
     private fun holdTraffic(reason: String?) {
         killSwitchActive = true
+        // The blocking TUN excludes this app, so its own sensitive
+        // traffic must fail closed until the tunnel is back.
+        VpnManager.trafficHeld = true
         reconnecting = false
         connected = false
         stopEngines()
@@ -2327,6 +2336,7 @@ class ZedVpnService : VpnService() {
             runTeardown { teardown(leftover) }
         }
         if (VpnSocketGuard.service === this) VpnSocketGuard.service = null
+        VpnManager.onAppForegrounded = null
         unwatchScreen()
         XrayController.onCoreShutdown = null
         scope.cancel()

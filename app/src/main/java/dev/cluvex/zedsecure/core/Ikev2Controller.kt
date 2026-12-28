@@ -223,7 +223,10 @@ object Ikev2Controller {
                 delay(waitMs)
                 if (activeRemark == null) break
                 val awake = runCatching { power?.isInteractive }.getOrNull() ?: true
-                waitMs = dev.cluvex.zedsecure.domain.power.PowerPolicy.cadence(screenOn = awake).tickMs
+                waitMs = dev.cluvex.zedsecure.domain.power.PowerPolicy.cadence(
+                    screenOn = awake,
+                    appForeground = VpnManager.appInForeground,
+                ).tickMs
                 val rx = android.net.TrafficStats.getTotalRxBytes()
                 val tx = android.net.TrafficStats.getTotalTxBytes()
 

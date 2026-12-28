@@ -4,7 +4,6 @@ import dev.cluvex.zedsecure.core.LogBus
 import dev.cluvex.zedsecure.core.VpnManager
 import dev.cluvex.zedsecure.data.update.UpdateInfo
 import dev.cluvex.zedsecure.desktop.core.Os
-import dev.cluvex.zedsecure.domain.model.ConnectionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -103,12 +102,16 @@ object WindowsUpdater {
     }
 
     private fun <T> withProxyFallback(block: (Proxy) -> T): T {
-        val socks = VpnManager.activeSocksPort.takeIf { VpnManager.status.value.state == ConnectionState.Connected }
-        if (socks != null) {
-            val proxied = runCatching { block(Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", socks))) }
-            if (proxied.isSuccess) return proxied.getOrThrow()
+        // Despite the name there is no direct fallback while a
+        // session is up: the update download goes through the
+        // tunnel SOCKS or fails closed, never revealing the real
+        // IP. Direct only when no session is active.
+        val socks = VpnManager.sensitiveSocksPort("Update download")
+        return if (socks != null) {
+            block(Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", socks)))
+        } else {
+            block(Proxy.NO_PROXY)
         }
-        return block(Proxy.NO_PROXY)
     }
 
     private fun connect(url: String, proxy: Proxy): HttpURLConnection =

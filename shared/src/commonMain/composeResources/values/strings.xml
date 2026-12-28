@@ -214,6 +214,15 @@
     <string name="json_broken">JSON error: %1$s</string>
     <string name="singbox_json_title">sing-box JSON</string>
     <string name="singbox_json_invalid">Not valid sing-box JSON</string>
+    <string name="raw_leak_title">This config may leak traffic</string>
+    <string name="raw_leak_body">A raw config runs with its own routing and DNS, exactly as written. This one has settings that can send traffic or DNS outside the tunnel:</string>
+    <string name="raw_leak_default_direct">The default outbound is direct, so traffic no rule matches leaves without the tunnel.</string>
+    <string name="raw_leak_direct_rule">A routing rule sends traffic direct without narrowing it to specific sites or addresses.</string>
+    <string name="raw_leak_plaintext_dns">DNS uses a plaintext server, so queries are readable and can be spoofed.</string>
+    <string name="raw_leak_direct_dns">DNS goes to the system/local resolver, outside the tunnel.</string>
+    <string name="raw_leak_sniffing_off">Domain rules are used but sniffing is off, so they may not match and traffic can fall through to the default outbound.</string>
+    <string name="raw_leak_import_anyway">Import anyway</string>
+    <string name="webview_tunnel_warning">You are connected, but this sign-in page cannot use the tunnel yet, so the site will see your real IP address. Disconnect first if that matters.</string>
     <string name="servers_usage">↓\u00A0%1$s · ↑\u00A0%2$s</string>
     <string name="saved">Saved</string>
 
@@ -881,6 +890,11 @@
     <string name="ssh_cipher_legacy">AES-128-CTR (legacy)</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_sum">Block all traffic if the VPN drops instead of leaking, then reconnect by itself.</string>
+    <string name="vpn_lockdown_sum">For full leak protection, open system VPN settings, choose Vexa, turn on Always-on VPN and Block connections without VPN. This covers crashes and restarts that the in-app kill switch cannot.</string>
+    <string name="vpn_lockdown_title">Android lockdown (always-on VPN)</string>
+    <string name="vpn_bypass_lan_not_bypass">Do not bypass LAN (local traffic via tunnel)</string>
+    <string name="vpn_bypass_lan_bypass">Bypass LAN (local traffic direct)</string>
+    <string name="vpn_bypass_lan_follow_config">Follow routing config (may bypass LAN)</string>
     <string name="tor_bridges_title">Bridges</string>
     <string name="tor_bridges_browse_sum">Browse, ping and select bridges</string>
     <string name="tor_bridges_hint">Pick which bridges to use, or leave all selected. Ping shows whether each bridge's first hop is reachable: a direct relay, or the fronting or broker endpoint for Snowflake and meek.</string>

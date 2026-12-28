@@ -107,6 +107,7 @@ import dev.cluvex.zedsecure.ui.theme.readableOn
 import dev.cluvex.zedsecure.ui.theme.ZedGradients
 import dev.cluvex.zedsecure.ui.theme.pingColor
 import dev.cluvex.zedsecure.ui.theme.ZedLime
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -213,6 +214,36 @@ fun ServersScreen(
 
     var ovpnPrompt by remember { mutableStateOf<OvpnPrompt?>(null) }
 
+    // Raw-config leak warning: risks found in what is about to be
+    // imported, plus the import to run if the user proceeds.
+    var leakWarning by remember { mutableStateOf<LeakWarningPrompt?>(null) }
+
+    fun withLeakWarning(
+        risks: List<dev.cluvex.zedsecure.domain.config.RawConfigLeak.Risk>,
+        proceed: () -> Unit,
+    ) {
+        if (risks.isEmpty()) {
+            proceed()
+        } else {
+            leakWarning = LeakWarningPrompt(risks, proceed) {}
+        }
+    }
+
+    /** True when the import may go ahead (no risks, or user proceeded). */
+    suspend fun leakWarningCleared(
+        risks: List<dev.cluvex.zedsecure.domain.config.RawConfigLeak.Risk>,
+    ): Boolean {
+        if (risks.isEmpty()) return true
+        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            leakWarning = LeakWarningPrompt(
+                risks,
+                proceed = { if (cont.isActive) cont.resume(true) },
+                cancel = { if (cont.isActive) cont.resume(false) },
+            )
+            cont.invokeOnCancellation { leakWarning = null }
+        }
+    }
+
     suspend fun offerObfuscationAfter(block: suspend () -> Unit) {
         val before = repository.profiles.value.map { it.id }.toSet()
         block()
@@ -221,6 +252,12 @@ fun ServersScreen(
     }
 
     fun importScanned(text: String) {
+        withLeakWarning(
+            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(text),
+        ) { importScannedConfirmed(text) }
+    }
+
+    fun importScannedConfirmed(text: String) {
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             var outcome: Result<dev.cluvex.zedsecure.data.config.ConfigRepository.PastedImport>? = null
             offerObfuscationAfter { outcome = repository.importPasted(text) }
@@ -248,6 +285,12 @@ fun ServersScreen(
             toastRes(Res.string.archive_no_configs)
             return
         }
+        // Warn before importing anything from the archive;
+        // cancelling imports nothing.
+        val risks = entries
+            .flatMap { dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(it.text) }
+            .distinct()
+        if (!leakWarningCleared(risks)) return
         var outcome: dev.cluvex.zedsecure.data.config.ConfigRepository.ArchiveImport? = null
         withContext(kotlinx.coroutines.Dispatchers.Default) {
             offerObfuscationAfter { outcome = repository.importArchive(entries) }
@@ -295,6 +338,12 @@ fun ServersScreen(
                 .onFailure { toastImportFailure(it) }
             return
         }
+        if (!leakWarningCleared(
+                dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(text),
+            )
+        ) {
+            return
+        }
         withContext(kotlinx.coroutines.Dispatchers.Default) { repository.importPasted(text) }
             .onSuccess { r ->
                 platform.toast(
@@ -332,6 +381,12 @@ fun ServersScreen(
             return
         }
 
+        withLeakWarning(
+            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(text),
+        ) { importClipboardConfirmed(text) }
+    }
+
+    fun importClipboardConfirmed(text: String) {
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             var outcome: Result<dev.cluvex.zedsecure.data.config.ConfigRepository.PastedImport>? = null
             offerObfuscationAfter { outcome = repository.importPasted(text) }
@@ -2290,6 +2345,20 @@ fun ServersScreen(
         )
     }
 
+    leakWarning?.let { prompt ->
+        RawConfigLeakDialog(
+            risks = prompt.risks,
+            onProceed = {
+                leakWarning = null
+                prompt.proceed()
+            },
+            onCancel = {
+                leakWarning = null
+                prompt.cancel()
+            },
+        )
+    }
+
     if (obfuscateCandidates.isNotEmpty()) {
         val pending = obfuscateCandidates
         AlertDialog(
@@ -3696,6 +3765,22 @@ private fun RawJsonSheet(
     var saveError by remember { mutableStateOf<String?>(null) }
     androidx.compose.runtime.LaunchedEffect(text) { saveError = null }
 
+    // Raw routing/DNS runs verbatim: warn before saving a config
+    // whose own settings can leak (see RawConfigLeak).
+    var leakRisks by remember {
+        mutableStateOf<List<dev.cluvex.zedsecure.domain.config.RawConfigLeak.Risk>>(emptyList())
+    }
+    if (leakRisks.isNotEmpty()) {
+        RawConfigLeakDialog(
+            risks = leakRisks,
+            onProceed = {
+                leakRisks = emptyList()
+                saveError = onSave(text.trim())
+            },
+            onCancel = { leakRisks = emptyList() },
+        )
+    }
+
     val usable = remember(text, flavour) {
         parsed.isSuccess && when (flavour) {
             JsonFlavour.Xray -> dev.cluvex.zedsecure.domain.config.CustomConfig.looksLikeCustomJson(text) &&
@@ -3780,7 +3865,15 @@ private fun RawJsonSheet(
             )
 
             Button(
-                onClick = { saveError = onSave(text.trim()) },
+                onClick = {
+                    val risks = when (flavour) {
+                        JsonFlavour.Xray ->
+                            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeXray(text)
+                        JsonFlavour.SingBox ->
+                            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeSingBox(text)
+                    }
+                    if (risks.isEmpty()) saveError = onSave(text.trim()) else leakRisks = risks
+                },
                 enabled = usable,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -3799,6 +3892,12 @@ private object JsonEditor {
 }
 
 private data class OvpnPrompt(val text: String, val name: String)
+
+private class LeakWarningPrompt(
+    val risks: List<dev.cluvex.zedsecure.domain.config.RawConfigLeak.Risk>,
+    val proceed: () -> Unit,
+    val cancel: () -> Unit,
+)
 
 @Composable
 private fun Modifier.springEntrance(index: Int, startedAt: Long, enabled: Boolean): Modifier {

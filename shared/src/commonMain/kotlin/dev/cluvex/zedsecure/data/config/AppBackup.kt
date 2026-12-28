@@ -53,10 +53,17 @@ object AppBackup {
         profiles: List<VpnProfile>,
         activeId: String?,
     ): String = buildString {
+        // A backup file leaves this device, so device-bound at-rest
+        // secrets (AI keys, IKEv2 fields, stored locked configs) are
+        // written in the portable legacy form; otherwise they could
+        // never be opened after a restore on another device or a
+        // reinstall. read() binds them to the restoring device.
+        val portableSettings = settings.copy(ai = settings.ai.portableSecrets())
+        val portableProfiles = profiles.map { it.portableSecrets() }
         append("{\"").append(MARK).append("\":").append(VERSION)
-        append(",\"settings\":").append(settingsJson.encodeToString(AppSettings.serializer(), settings))
+        append(",\"settings\":").append(settingsJson.encodeToString(AppSettings.serializer(), portableSettings))
         append(",\"subscriptions\":").append(json.encodeToString(ListSerializer(Subscription.serializer()), subscriptions))
-        append(",\"profiles\":").append(json.encodeToString(ListSerializer(VpnProfile.serializer()), profiles))
+        append(",\"profiles\":").append(json.encodeToString(ListSerializer(VpnProfile.serializer()), portableProfiles))
         if (activeId != null) append(",\"activeId\":").append(json.encodeToString(String.serializer(), activeId))
         append('}')
     }
@@ -66,7 +73,7 @@ object AppBackup {
         val payload = runCatching { json.decodeFromString(Payload.serializer(), text) }.getOrNull()
         if (payload != null) {
             if (payload.version <= 0) return null
-            return Contents(settingsOf(payload.settings), payload.subscriptions, payload.profiles, payload.activeId)
+            return Contents(settingsOf(payload.settings), payload.subscriptions, payload.profiles.map { it.migratedSecrets() }, payload.activeId)
         }
         return runCatching {
             val root = json.parseToJsonElement(text).jsonObject
@@ -74,7 +81,7 @@ object AppBackup {
             Contents(
                 settings = settingsOf(root["settings"]),
                 subscriptions = itemsOf(root["subscriptions"], Subscription.serializer()),
-                profiles = itemsOf(root["profiles"], VpnProfile.serializer()),
+                profiles = itemsOf(root["profiles"], VpnProfile.serializer()).map { it.migratedSecrets() },
                 activeId = (root["activeId"] as? JsonPrimitive)?.contentOrNull,
             )
         }.getOrNull()
@@ -82,6 +89,7 @@ object AppBackup {
 
     private fun settingsOf(element: JsonElement?): AppSettings? = element?.let {
         runCatching { settingsJson.decodeFromJsonElement(AppSettings.serializer(), it) }.getOrNull()
+            ?.let { settings -> settings.copy(ai = settings.ai.migratedSecrets()) }
     }
 
     private fun <T> itemsOf(element: JsonElement?, serializer: KSerializer<T>): List<T> =

@@ -2,9 +2,7 @@
 
 package dev.cluvex.zedsecure.domain.config
 
-import dev.cluvex.zedsecure.crypto.ZsxCrypto
-import dev.cluvex.zedsecure.crypto.ZsxSealRequest
-import kotlin.io.encoding.Base64
+import dev.cluvex.zedsecure.crypto.AtRestSecret
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -63,8 +61,23 @@ data class Ikev2Profile(
 
     fun plainUserKey(): String = openSecret(userKeyPem)
 
+    /** Copy with legacy-sealed fields rewritten in device-bound form. */
+    fun migratedSecrets(): Ikev2Profile = copy(
+        password = AtRestSecret.migrated(password),
+        psk = AtRestSecret.migrated(psk),
+        userKeyPem = AtRestSecret.migrated(userKeyPem),
+    )
+
+    /** Copy with device-bound fields rewritten portable for export/share. */
+    fun portableSecrets(): Ikev2Profile = copy(
+        password = AtRestSecret.portable(password),
+        psk = AtRestSecret.portable(psk),
+        userKeyPem = AtRestSecret.portable(userKeyPem),
+    )
+
     companion object {
-        const val SEALED_PREFIX = "zsx:"
+        /** Legacy portable prefix; current seals use [AtRestSecret.PREFIX]. */
+        const val SEALED_PREFIX = AtRestSecret.LEGACY_PREFIX
 
         fun sealPassword(plain: String): String = sealSecret(plain)
 
@@ -75,29 +88,15 @@ data class Ikev2Profile(
         /**
          * Seal/open a secret for app-private storage (account session
          * tokens for Windscribe/Proton refresh), the same mechanism
-         * profile passwords use. [openSecret] returns "" for a sealed
-         * value it cannot read, and the input unchanged when it was
-         * never sealed.
+         * profile passwords use. Sealing is device-bound where the
+         * platform offers a held key (Android Keystore); see
+         * [AtRestSecret] for the stored forms and legacy migration.
+         * [openSecret] returns "" for a sealed value it cannot read,
+         * and the input unchanged when it was never sealed.
          */
-        fun sealSecret(plain: String): String {
-            if (plain.isBlank()) return ""
-            if (plain.startsWith(SEALED_PREFIX)) return plain
-            return runCatching {
-                val sealed = ZsxCrypto.seal(
-                    ZsxSealRequest(
-                        configPayload = plain,
-                        nameEn = "", nameFa = "", note = "", expiresAt = null, password = null,
-                    ),
-                )
-                SEALED_PREFIX + Base64.encode(sealed)
-            }.getOrDefault(plain)
-        }
+        fun sealSecret(plain: String): String = AtRestSecret.seal(plain)
 
-        fun openSecret(stored: String): String {
-            if (!stored.startsWith(SEALED_PREFIX)) return stored
-            val b64 = stored.removePrefix(SEALED_PREFIX)
-            return runCatching { ZsxCrypto.open(Base64.decode(b64), password = null) }.getOrDefault("")
-        }
+        fun openSecret(stored: String): String = AtRestSecret.open(stored)
     }
 }
 

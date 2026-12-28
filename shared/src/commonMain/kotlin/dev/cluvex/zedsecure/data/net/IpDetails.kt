@@ -346,9 +346,12 @@ class IpDetailsRepository(
         private const val TIMEOUT_MS = 7_000
         private const val DNS_TIMEOUT_MS = 7_000
 
+        // Exit-IP checks must measure the tunnel, never leak
+        // direct while a session is up without a proxy: the
+        // callers already treat a throw as a failed check.
         private suspend fun detailsGet(url: String): String = httpGetViaSocks(
             url,
-            socksPort = VpnManager.activeSocksPort,
+            socksPort = VpnManager.sensitiveSocksPort("IP details check"),
             userAgent = "ZedSecure",
             connectTimeoutMs = TIMEOUT_MS,
             readTimeoutMs = TIMEOUT_MS,

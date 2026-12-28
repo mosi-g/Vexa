@@ -26,8 +26,102 @@ object VpnManager {
     @Volatile
     var activeSocksPort: Int? = null
 
+    /**
+     * True while the live tunnel carries this app itself (OpenConnect
+     * and platform IKEv2 put the app inside their TUN; every other
+     * engine excludes the app to avoid a routing loop and exposes a
+     * local SOCKS instead). Set from the active kind on connect.
+     */
+    @Volatile
+    var selfInTunnel: Boolean = false
+        private set
+
+    /**
+     * True while the kill switch holds traffic after a tunnel
+     * failure: other apps are blackholed, but this app is excluded
+     * from the blocking TUN, so its own sockets would go direct.
+     * Sensitive app traffic stays blocked until a tunnel is back
+     * or the user stops the session.
+     */
+    @Volatile
+    var trafficHeld: Boolean = false
+
+    /**
+     * How the app's own HTTP traffic must leave the device right
+     * now. The app is excluded from most TUNs, so without this its
+     * account APIs, update checks and similar calls would go direct
+     * and link the real IP to the account while a tunnel is up.
+     *
+     * - [Direct]: no session; ordinary direct traffic (sign-in and
+     *   account refresh keep working while disconnected).
+     * - [ViaSocks]: a session is connected and exposes a local
+     *   SOCKS port; route through it, and fail closed (never fall
+     *   back to direct) when it does not answer.
+     * - [TunneledSelf]: the tunnel carries this app itself, so a
+     *   plain direct socket is already inside the tunnel.
+     * - [Blocked]: a session is connecting / reconnecting /
+     *   disconnecting, held by the kill switch, or connected
+     *   without a SOCKS port and without carrying the app. There
+     *   is no safe path; sensitive calls must fail instead of
+     *   leaking direct. Engine bootstrap that creates the tunnel
+     *   itself (hide.me key exchange, Firefox ProxyPass renewal,
+     *   OpenConnect SSO) is the documented exception and does not
+     *   consult this route.
+     */
+    sealed interface AppTrafficRoute {
+        data object Direct : AppTrafficRoute
+        data object TunneledSelf : AppTrafficRoute
+        data class ViaSocks(val port: Int) : AppTrafficRoute
+        data class Blocked(val state: ConnectionState) : AppTrafficRoute
+    }
+
+    fun appTrafficRoute(): AppTrafficRoute {
+        val state = _status.value.state
+        return when (state) {
+            ConnectionState.Connected -> {
+                val port = activeSocksPort
+                when {
+                    port != null && port > 0 -> AppTrafficRoute.ViaSocks(port)
+                    selfInTunnel -> AppTrafficRoute.TunneledSelf
+                    else -> AppTrafficRoute.Blocked(state)
+                }
+            }
+            ConnectionState.Connecting,
+            ConnectionState.Reconnecting,
+            ConnectionState.Disconnecting,
+            -> AppTrafficRoute.Blocked(state)
+            ConnectionState.Error ->
+                if (trafficHeld) AppTrafficRoute.Blocked(state) else AppTrafficRoute.Direct
+            ConnectionState.Idle -> AppTrafficRoute.Direct
+        }
+    }
+
+    /** SOCKS port for a sensitive call, or null for direct/tunneled. Throws when blocked. */
+    fun sensitiveSocksPort(what: String): Int? = when (val route = appTrafficRoute()) {
+        is AppTrafficRoute.ViaSocks -> route.port
+        AppTrafficRoute.Direct, AppTrafficRoute.TunneledSelf -> null
+        is AppTrafficRoute.Blocked -> throw IllegalStateException(
+            "$what blocked: VPN is ${route.state} but no tunnel proxy is available",
+        )
+    }
+
     @Volatile
     var deviceVpnProbe: () -> Boolean = { false }
+
+    /**
+     * Whether any activity is started, maintained by the Android app
+     * (ActivityLifecycleCallbacks). The stats loop reads it to slow
+     * its tick while the app is backgrounded. Starts false: a process
+     * started by the VPN service or a tile has no visible UI.
+     */
+    @Volatile
+    var appInForeground: Boolean = false
+
+    /** Invoked when the app comes to the foreground, so a slowed
+     * stats loop can tick immediately instead of showing stale
+     * numbers until its next scheduled wakeup. */
+    @Volatile
+    var onAppForegrounded: (() -> Unit)? = null
 
     fun deviceVpnActive(): Boolean = runCatching { deviceVpnProbe() }.getOrDefault(false)
 
@@ -82,6 +176,8 @@ object VpnManager {
 
     fun onStarting(remark: String) {
         activeSocksPort = null
+        selfInTunnel = false
+        trafficHeld = false
         _status.value = Status(
             state = ConnectionState.Connecting,
             serverName = remark,
@@ -96,6 +192,11 @@ object VpnManager {
     }
 
     fun onConnected(remark: String?) {
+        // OpenConnect and platform IKEv2 carry this app in their
+        // TUN; other engines exclude it and expose SOCKS instead.
+        selfInTunnel = _activeKind.value == KIND_OPENCONNECT ||
+            _activeKind.value == KIND_IKEV2
+        trafficHeld = false
         _status.value = _status.value.copy(
             state = ConnectionState.Connected,
             serverName = remark ?: _status.value.serverName,
@@ -125,6 +226,8 @@ object VpnManager {
 
     fun onDisconnected(keepError: Boolean = false) {
         activeSocksPort = null
+        selfInTunnel = false
+        trafficHeld = false
         _activeKind.value = null
         val previous = _status.value
         if (keepError && previous.state == ConnectionState.Error) return

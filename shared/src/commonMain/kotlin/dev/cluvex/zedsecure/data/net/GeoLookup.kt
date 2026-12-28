@@ -1,7 +1,6 @@
 package dev.cluvex.zedsecure.data.net
 
 import dev.cluvex.zedsecure.core.VpnManager
-import dev.cluvex.zedsecure.domain.model.ConnectionState
 import dev.cluvex.zedsecure.platform.httpGetViaSocks
 import dev.cluvex.zedsecure.platform.currentTimeMillis
 import dev.cluvex.zedsecure.platform.resolveHostAddress
@@ -48,8 +47,15 @@ object GeoLookup {
         }
         if (ip == null) return null.also { rememberFailure(host) }
 
-        val tunnel = VpnManager.activeSocksPort.takeIf {
-            VpnManager.status.value.state == ConnectionState.Connected
+        // Through the tunnel while connected; skip the lookup
+        // entirely rather than asking direct while a session is
+        // up without a usable proxy.
+        val tunnel = when (val route = VpnManager.appTrafficRoute()) {
+            is VpnManager.AppTrafficRoute.ViaSocks -> route.port
+            VpnManager.AppTrafficRoute.Direct,
+            VpnManager.AppTrafficRoute.TunneledSelf,
+            -> null
+            is VpnManager.AppTrafficRoute.Blocked -> return null
         }
         var code: String? = null
         for (url in listOf(

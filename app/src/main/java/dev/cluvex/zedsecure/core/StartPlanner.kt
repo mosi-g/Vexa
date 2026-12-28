@@ -352,6 +352,7 @@ class StartPlanner(context: Context) {
                 ipv6 = s.enableIpv6,
                 device = s.singBoxDeviceOptions(),
                 lan = s.lanShare(),
+                logLevel = s.logLevel.value,
             ).json
         }
         profile.sshSettings()?.let {

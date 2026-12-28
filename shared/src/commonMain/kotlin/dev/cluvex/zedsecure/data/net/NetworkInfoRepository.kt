@@ -203,9 +203,11 @@ class NetworkInfoRepository(
         private const val CACHE_TTL_MS = 45_000L
         private const val GEO_TIMEOUT_MS = 5_000
 
+        // As in IpDetails: measure the tunnel or fail, never
+        // leak direct while a session is up without a proxy.
         private suspend fun tunnelGet(url: String): String = httpGetViaSocks(
             url,
-            socksPort = VpnManager.activeSocksPort,
+            socksPort = VpnManager.sensitiveSocksPort("Network info check"),
             userAgent = "ZedSecure",
             connectTimeoutMs = GEO_TIMEOUT_MS,
             readTimeoutMs = GEO_TIMEOUT_MS,

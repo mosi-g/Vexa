@@ -77,7 +77,7 @@ class SingBoxEngine(
         server = commandServer
         try {
             commandServer.start()
-            commandServer.startOrReloadService(SingBoxConfigs.guardForDevice(configJson), OverrideOptions())
+            commandServer.startOrReloadService(SingBoxConfigs.guardForDevice(configJson, settings.logLevel.value), OverrideOptions())
         } catch (e: Exception) {
             stop()
             throw e

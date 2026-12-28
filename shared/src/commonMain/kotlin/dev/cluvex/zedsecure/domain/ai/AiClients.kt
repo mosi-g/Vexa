@@ -35,8 +35,11 @@ interface AiClient {
     }
 }
 
+// AI calls carry the user's API key and prompts: through the
+// tunnel SOCKS while a session is up, fail closed instead of
+// leaking direct; direct only when disconnected.
 private suspend fun aiHttp(method: String, url: String, headers: Map<String, String>, body: String?) =
-    httpJson(method, url, headers, body, socksPort = VpnManager.activeSocksPort)
+    httpJson(method, url, headers, body, socksPort = VpnManager.sensitiveSocksPort("AI request"))
 
 internal val aiJson = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = false }
 

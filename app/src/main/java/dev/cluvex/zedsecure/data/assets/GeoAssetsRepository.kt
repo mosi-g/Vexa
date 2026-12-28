@@ -7,7 +7,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import dev.cluvex.zedsecure.core.AppLog as Log
 import dev.cluvex.zedsecure.core.VpnManager
-import dev.cluvex.zedsecure.domain.model.ConnectionState
 import dev.cluvex.zedsecure.domain.model.GeoFilesSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -107,19 +106,17 @@ class GeoAssetsRepository(private val context: Context) : GeoAssets {
     }
 
     private fun download(url: String, target: File) {
-        val socks = VpnManager.status.value.state
-            .takeIf { it == ConnectionState.Connected }
-            ?.let { VpnManager.activeSocksPort }
+        // Fail closed: no silent direct retry while a session is
+        // up — that would reveal the real IP to the download
+        // host. Through the tunnel SOCKS when connected; direct
+        // only when no session is active or the tunnel carries
+        // this app itself (OpenConnect/IKEv2).
+        val socks = VpnManager.sensitiveSocksPort("Geo download")
         if (socks != null) {
-            // Fail closed: no silent direct retry while connected —
-            // that would reveal the real IP to the download host.
             download(url, target, Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(LOCALHOST, socks)))
-            return
+        } else {
+            download(url, target, Proxy.NO_PROXY)
         }
-        if (VpnManager.status.value.state.isActive) {
-            error("Geo download blocked: VPN is active but no tunnel proxy is available")
-        }
-        download(url, target, Proxy.NO_PROXY)
     }
 
     private fun download(url: String, target: File, proxy: Proxy) {

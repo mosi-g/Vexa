@@ -1942,6 +1942,13 @@ private fun VpnPage(
                 checked = s.killSwitch,
                 onCheckedChange = { v -> onUpdate { it.copy(killSwitch = v) } },
             )
+            if (batteryPlatform.supportsVpnLockdownGuidance) {
+                SettingsActionRow(
+                    title = stringResource(Res.string.vpn_lockdown_title),
+                    summary = stringResource(Res.string.vpn_lockdown_sum),
+                    onClick = { batteryPlatform.openVpnSettings() },
+                )
+            }
             if (!batteryPlatform.isComputer) {
                 SettingsSwitchRow(
                     title = stringResource(Res.string.bento_net_change_title),
@@ -1997,9 +2004,9 @@ private fun VpnPage(
             SettingsListRow(
                 title = stringResource(Res.string.title_pref_vpn_bypass_lan),
                 options = listOf(
-                    VpnBypassLan.FollowConfig to stringResource(Res.string.routing_mode_global),
-                    VpnBypassLan.Bypass to stringResource(Res.string.routing_mode_bypass_lan),
-                    VpnBypassLan.NotBypass to stringResource(Res.string.routing_mode_bypass_mainland),
+                    VpnBypassLan.FollowConfig to stringResource(Res.string.vpn_bypass_lan_follow_config),
+                    VpnBypassLan.Bypass to stringResource(Res.string.vpn_bypass_lan_bypass),
+                    VpnBypassLan.NotBypass to stringResource(Res.string.vpn_bypass_lan_not_bypass),
                 ),
                 selected = s.vpnBypassLan,
                 enabled = isVpn,

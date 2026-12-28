@@ -2,7 +2,9 @@
 
 package dev.cluvex.zedsecure.domain.config
 
+import dev.cluvex.zedsecure.crypto.AtRestSecret
 import dev.cluvex.zedsecure.crypto.ZsxCrypto
+import dev.cluvex.zedsecure.crypto.ZsxTamperException
 import dev.cluvex.zedsecure.platform.ConcurrentMap
 import kotlin.io.encoding.Base64
 import kotlinx.serialization.SerialName
@@ -340,9 +342,60 @@ data class VpnProfile(
 
     fun unsealed(): VpnProfile {
         val src = source as? ProfileSource.Sealed ?: return runnable()
-        val payload = runCatching { ZsxCrypto.open(Base64.decode(src.zsxBase64), password = null) }.getOrNull() ?: return this
+        val payload = runCatching { openSealedPayload(src.zsxBase64) }.getOrNull() ?: return this
         val inner = sourceOfPayload(payload) ?: return this
         return copy(source = inner).runnable()
+    }
+
+    /**
+     * Copy with at-rest secrets rewritten in device-bound form: IKEv2
+     * fields, and a stored locked config wrapped so its (portable,
+     * obfuscation-only) `.zsx` bytes are additionally encrypted under
+     * the platform key. No-op where the platform has no held key.
+     * The wrapped form is recognised by its `ks1:`/`zsx:` prefix in
+     * [ProfileSource.Sealed.zsxBase64], which the legacy raw-Base64
+     * form never has; the inner `.zsx` is kept intact so expiry and
+     * tamper checks in [ZsxCrypto.open] still apply.
+     */
+    fun migratedSecrets(): VpnProfile = when (val src = source) {
+        is ProfileSource.Ikev2 -> copy(source = ProfileSource.Ikev2(src.settings.migratedSecrets()))
+        is ProfileSource.Sealed -> {
+            if (!AtRestSecret.platformBacked ||
+                src.zsxBase64.startsWith(AtRestSecret.PREFIX) ||
+                src.zsxBase64.startsWith(AtRestSecret.LEGACY_PREFIX)
+            ) {
+                this
+            } else {
+                val wrapped = AtRestSecret.seal(src.zsxBase64)
+                if (wrapped.startsWith(AtRestSecret.PREFIX) &&
+                    AtRestSecret.open(wrapped) == src.zsxBase64
+                ) {
+                    copy(source = ProfileSource.Sealed(wrapped))
+                } else {
+                    this
+                }
+            }
+        }
+        else -> this
+    }
+
+    /**
+     * Copy with device-bound secrets rewritten portable for
+     * backup/share, where the receiving device cannot use this
+     * device's platform key. See [AtRestSecret.portable].
+     */
+    fun portableSecrets(): VpnProfile = when (val src = source) {
+        is ProfileSource.Ikev2 -> copy(source = ProfileSource.Ikev2(src.settings.portableSecrets()))
+        is ProfileSource.Sealed -> {
+            val inner = when {
+                src.zsxBase64.startsWith(AtRestSecret.PREFIX) -> AtRestSecret.open(src.zsxBase64)
+                src.zsxBase64.startsWith(AtRestSecret.LEGACY_PREFIX) -> AtRestSecret.open(src.zsxBase64)
+                else -> src.zsxBase64
+            }
+            if (inner.isEmpty() || inner == src.zsxBase64) this
+            else copy(source = ProfileSource.Sealed(inner))
+        }
+        else -> this
     }
 
     fun rawPayload(): String? = when (val src = source) {
@@ -401,7 +454,7 @@ data class VpnProfile(
         )
         is ProfileSource.Sealed ->
             configJsonFromPayload(
-                ZsxCrypto.open(Base64.decode(src.zsxBase64), password = null),
+                openSealedPayload(src.zsxBase64),
                 options,
                 forSpeedtest,
             )
@@ -821,8 +874,26 @@ data class VpnProfile(
 
         private val sealedLabels = ConcurrentMap<String, String>()
 
+        /**
+         * Open a stored locked config. Legacy form is raw Base64 of
+         * `.zsx` bytes; current form wraps that Base64 string in an
+         * [AtRestSecret] seal (`ks1:` device-bound, or `zsx:` if the
+         * platform key was unavailable at import time).
+         */
+        internal fun openSealedPayload(stored: String): String {
+            val innerBase64 = if (
+                stored.startsWith(AtRestSecret.PREFIX) ||
+                stored.startsWith(AtRestSecret.LEGACY_PREFIX)
+            ) {
+                AtRestSecret.open(stored).ifEmpty { throw ZsxTamperException() }
+            } else {
+                stored
+            }
+            return ZsxCrypto.open(Base64.decode(innerBase64), password = null)
+        }
+
         private fun sealedEngineLabel(zsx: String): String = sealedLabels.getOrPut(zsx) {
-            val payload = runCatching { ZsxCrypto.open(Base64.decode(zsx), password = null) }.getOrNull()
+            val payload = runCatching { openSealedPayload(zsx) }.getOrNull()
             payload?.let { sourceOfPayload(it) }?.takeIf { it !is ProfileSource.Sealed }?.let { engineLabelOf(it) } ?: ENGINE_XRAY
         }
 

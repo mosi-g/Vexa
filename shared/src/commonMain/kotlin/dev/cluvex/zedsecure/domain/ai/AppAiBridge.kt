@@ -88,8 +88,11 @@ class AppAiBridge(
     }
 
     override fun logsText(lines: Int): String {
-        if (LogBus.entries.value.isEmpty()) return "the log is empty — nothing has been recorded since the app started"
-        return LogBus.recent(lines).joinToString("\n")
+        // recent() flushes LogBus's unwatched buffer; entries.value
+        // alone could look empty while lines are still buffered.
+        val recent = LogBus.recent(lines)
+        if (recent.isEmpty()) return "the log is empty — nothing has been recorded since the app started"
+        return recent.joinToString("\n")
     }
 
     override fun coreReport(): String = runCatching { coreReportFn() }.getOrElse { it.message ?: AI_UNSUPPORTED }

@@ -36,6 +36,8 @@ object SingBoxConfigs {
         device: DeviceOptions = DeviceOptions(),
 
         lan: XrayJsonBuilder.LanShare? = null,
+
+        logLevel: String? = null,
     ): Prepared {
         val given = SingBoxJson.parse(json) as? JsonObject
             ?: throw IllegalArgumentException("the sing-box config is not a JSON object")
@@ -62,6 +64,7 @@ object SingBoxConfigs {
             if (newRoute != null) put("route", newRoute)
             experimentalWithCache(root, device)?.let { put("experimental", it) }
             ntp(root, device)?.let { put("ntp", it) }
+            logSection(root, logLevel)?.let { put("log", it) }
         })
         return Prepared(SingBoxJson.encode(prepared), localPort ?: socksPort, addedTun = !hasTun)
     }
@@ -81,6 +84,7 @@ object SingBoxConfigs {
         socksPort: Int,
         clashApiPort: Int,
         lan: XrayJsonBuilder.LanShare? = null,
+        logLevel: String? = null,
     ): PreparedDesktop {
         val given = SingBoxJson.parse(json) as? JsonObject
             ?: throw IllegalArgumentException("the sing-box config is not a JSON object")
@@ -129,6 +133,7 @@ object SingBoxConfigs {
             put("route", newRoute)
             put("experimental", newExperimental)
             lockedServices(root)?.let { put("services", it) }
+            logSection(root, logLevel)?.let { put("log", it) }
         })
         return PreparedDesktop(
             json = SingBoxJson.encode(prepared),
@@ -232,7 +237,7 @@ object SingBoxConfigs {
         }
     }
 
-    fun guardForDevice(json: String): String {
+    fun guardForDevice(json: String, logLevel: String? = null): String {
         val root = SingBoxJson.parse(json) as? JsonObject ?: return json
         val route = root["route"] as? JsonObject
         val rules = (route?.get("rules") as? JsonArray).orEmpty()
@@ -246,7 +251,8 @@ object SingBoxConfigs {
             ?.takeIf { !it.string("external_controller").isNullOrBlank() && it.string("secret").isNullOrBlank() }
             ?.let { JsonObject(it + ("secret" to JsonPrimitive(secureRandomToken(32)))) }
         val lockedServices = lockedServices(root)
-        if (guarded && lockedClash == null && lockedServices == null) return json
+        val log = logSection(root, logLevel)
+        if (guarded && lockedClash == null && lockedServices == null && log == null) return json
         val changes = buildMap<String, JsonElement> {
             if (!guarded) put("route", JsonObject(buildMap<String, JsonElement> {
                 route?.let { putAll(it) }
@@ -254,8 +260,40 @@ object SingBoxConfigs {
             }))
             if (lockedClash != null) put("experimental", JsonObject(experimental + ("clash_api" to lockedClash)))
             if (lockedServices != null) put("services", lockedServices)
+            if (log != null) put("log", log)
         }
         return SingBoxJson.encode(JsonObject(root + changes))
+    }
+
+    /**
+     * The `log` section to add so a native sing-box config follows
+     * the user's core log-level setting instead of sing-box's own
+     * default (info), or null when nothing should change: no setting
+     * given, or the config already chooses a level / disables logging
+     * itself. An explicit choice in the user's config always wins;
+     * other keys of an existing `log` object (e.g. timestamp) are
+     * preserved. [userLevel] is the Xray-spelled setting value
+     * (debug/info/warning/error/none); sing-box spells warning as
+     * "warn" and none as `disabled: true`.
+     */
+    internal fun logSection(root: JsonObject, userLevel: String?): JsonObject? {
+        val mapped = when (userLevel?.trim()?.lowercase()) {
+            "debug" -> "debug"
+            "info" -> "info"
+            "warning", "warn" -> "warn"
+            "error" -> "error"
+            "none" -> null
+            else -> return null
+        }
+        val existing = root["log"]
+        if (existing != null && existing !is JsonObject) return null
+        if (existing is JsonObject && (existing.containsKey("level") || existing.containsKey("disabled"))) {
+            return null
+        }
+        return JsonObject(buildMap<String, JsonElement> {
+            if (existing is JsonObject) putAll(existing)
+            if (mapped != null) put("level", JsonPrimitive(mapped)) else put("disabled", JsonPrimitive(true))
+        })
     }
 
     private fun lockedServices(root: JsonObject): JsonArray? {

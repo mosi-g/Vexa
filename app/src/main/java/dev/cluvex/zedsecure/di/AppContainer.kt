@@ -48,7 +48,15 @@ class AppContainer(context: Context) {
         CoreProbe.measureDelay = { url -> XrayController.measureDelay(url) }
         CoreProbe.measureDelayDetailed = { url -> XrayController.measureDelayDetailed(url) }
         CoreProbe.measureOutboundDelay = { cfg, url ->
-            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.measureOutboundDelay(cfg, url) }.getOrDefault(-1L) else -1L
+            // The core is no longer warmed up at app startup; make
+            // sure its environment exists before calling into it.
+            if (dev.cluvex.zedsecure.core.XrayController.coreSupported &&
+                dev.cluvex.zedsecure.core.XrayController.ensureInitialized()
+            ) {
+                runCatching { Libv2ray.measureOutboundDelay(cfg, url) }.getOrDefault(-1L)
+            } else {
+                -1L
+            }
         }
         dev.cluvex.zedsecure.data.net.PingService.probeOptions = {
             dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions(useSystemCa = settingsRepository.settings.value.useSystemCa)
@@ -274,18 +282,25 @@ class AppContainer(context: Context) {
             }
         }
 
+        // These only report on a live core; with lazy warm-up they
+        // must not load it just to answer "nothing" before the first
+        // connection (e.g. opening the log sheet's sites tab).
+        val coreReady = {
+            dev.cluvex.zedsecure.core.XrayController.coreSupported &&
+                dev.cluvex.zedsecure.core.XrayController.isInitialized
+        }
         dev.cluvex.zedsecure.core.AutoSelect.readStatus = {
-            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.autoSelectStatus() }.getOrNull() else null
+            if (coreReady()) runCatching { Libv2ray.autoSelectStatus() }.getOrNull() else null
         }
         dev.cluvex.zedsecure.core.AutoSelect.pinMember = { group, member ->
-            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.autoSelectPin(group, member) }.getOrDefault(false) else false
+            if (coreReady()) runCatching { Libv2ray.autoSelectPin(group, member) }.getOrDefault(false) else false
         }
         dev.cluvex.zedsecure.core.AutoSelect.networkChanged = {
-            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.autoSelectNetworkChanged() }
+            if (coreReady()) runCatching { Libv2ray.autoSelectNetworkChanged() }
         }
         dev.cluvex.zedsecure.core.AutoSelect.supportsPinning = true
         dev.cluvex.zedsecure.core.ConnectionFeed.reader = { after ->
-            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.recentConnections(after) }.getOrNull() else null
+            if (coreReady()) runCatching { Libv2ray.recentConnections(after) }.getOrNull() else null
         }
         dev.cluvex.zedsecure.core.ConnectionFeed.source = { active ->
             dev.cluvex.zedsecure.core.SingBoxEngine.watchConnections(active)
@@ -389,10 +404,37 @@ private class TrafficAccountant(
             var lastUp = 0L
             var activeId: String? = null
 
+            // Usage deltas are batched for up to FLUSH_EVERY_SECONDS
+            // instead of copying the whole profile list on every 1s
+            // stats tick. Totals and attribution are unchanged: the
+            // batch flushes on the interval, when the credited profile
+            // changes (auto-select member switch, new session), and on
+            // disconnect, where it persists exactly as before. Usage
+            // was already memory-only until disconnect, so batching
+            // adds no new loss if the process dies mid-session; the
+            // per-server usage label can lag by the batch interval.
+            var pendingId: String? = null
+            var pendingDown = 0L
+            var pendingUp = 0L
+            var pendingSinceSec = 0
+
+            fun flush(persist: Boolean) {
+                val id = pendingId
+                when {
+                    id != null && (pendingDown > 0 || pendingUp > 0 || persist) ->
+                        repository.addUsage(id, pendingDown, pendingUp, persist)
+                    persist -> activeId?.let { repository.addUsage(it, 0, 0, persist = true) }
+                }
+                pendingId = null
+                pendingDown = 0
+                pendingUp = 0
+            }
+
             VpnManager.status.collect { s ->
                 when (s.state) {
                     ConnectionState.Connected -> {
                         if (s.sessionId != session) {
+                            flush(persist = false)
                             session = s.sessionId
                             lastDown = 0
                             lastUp = 0
@@ -405,13 +447,22 @@ private class TrafficAccountant(
                         val dDown = (s.totalDownload - lastDown).coerceAtLeast(0)
                         val dUp = (s.totalUpload - lastUp).coerceAtLeast(0)
                         if (dDown > 0 || dUp > 0) {
-                            repository.addUsage(id, dDown, dUp, persist = false)
+                            if (pendingId != null && pendingId != id) flush(persist = false)
+                            if (pendingId == null) {
+                                pendingId = id
+                                pendingSinceSec = s.durationSeconds
+                            }
+                            pendingDown += dDown
+                            pendingUp += dUp
                             lastDown = s.totalDownload
                             lastUp = s.totalUpload
+                            if (s.durationSeconds - pendingSinceSec >= FLUSH_EVERY_SECONDS) {
+                                flush(persist = false)
+                            }
                         }
                     }
                     ConnectionState.Idle, ConnectionState.Error -> {
-                        activeId?.let { repository.addUsage(it, 0, 0, persist = true) }
+                        flush(persist = true)
                         activeId = null
                         session = -1
                         lastDown = 0
@@ -421,5 +472,9 @@ private class TrafficAccountant(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val FLUSH_EVERY_SECONDS = 10
     }
 }

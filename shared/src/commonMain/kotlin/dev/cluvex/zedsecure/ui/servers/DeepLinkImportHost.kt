@@ -39,6 +39,14 @@ fun DeepLinkImportHost(repository: ConfigRepository, onImported: () -> Unit) {
     val request = current.request
     val preview = remember(current) { DeepLinkPreview.of(request) }
     val isSubscription = request is DeepLinkRequest.Subscription
+    // A deep-linked raw config runs with its own routing/DNS:
+    // surface leak risks in this confirm dialog (cancel imports
+    // nothing).
+    val leakRisks = remember(current) {
+        (request as? DeepLinkRequest.ConfigText)?.let {
+            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(it.text)
+        }.orEmpty()
+    }
 
     AlertDialog(
         onDismissRequest = { DeepLinkBus.clear() },
@@ -75,6 +83,15 @@ fun DeepLinkImportHost(repository: ConfigRepository, onImported: () -> Unit) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (leakRisks.isNotEmpty()) {
+                    Text(
+                        stringResource(Res.string.raw_leak_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    RawConfigLeakRiskLines(leakRisks)
+                }
                 if (request is DeepLinkRequest.Subscription) {
                     Text(
                         request.url,

@@ -287,10 +287,29 @@ class SettingsRepository(context: Context) {
             localProxyAuth = prefs.getBoolean("local_proxy_auth", d.localProxyAuth),
             reconnectOnNetworkChange = prefs.getBoolean("reconnect_on_network_change", d.reconnectOnNetworkChange),
 
-            ai = prefs.getString("ai_settings", null)
-                ?.let { runCatching { aiJson.decodeFromString(AiSettings.serializer(), it) }.getOrNull() }
-                ?: d.ai,
+            ai = readAiSettings(d.ai),
         )
+    }
+
+    /**
+     * Stored AI settings, with legacy-sealed API keys rewritten in
+     * device-bound form on first read (see AtRestSecret). The
+     * rewrite is persisted immediately; if it cannot happen the
+     * stored value is left untouched and retried next launch.
+     */
+    private fun readAiSettings(default: AiSettings): AiSettings {
+        val stored = prefs.getString("ai_settings", null)
+            ?.let { runCatching { aiJson.decodeFromString(AiSettings.serializer(), it) }.getOrNull() }
+            ?: return default
+        val migrated = stored.migratedSecrets()
+        if (migrated != stored) {
+            runCatching {
+                prefs.edit()
+                    .putString("ai_settings", aiJson.encodeToString(AiSettings.serializer(), migrated))
+                    .apply()
+            }
+        }
+        return migrated
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {

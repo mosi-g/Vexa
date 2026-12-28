@@ -369,6 +369,21 @@ class AndroidPlatform(
         }
     }
 
+    override val supportsVpnLockdownGuidance: Boolean get() = true
+
+    override fun openVpnSettings() {
+        val candidates = listOf(
+            Intent(AndroidSettings.ACTION_VPN_SETTINGS),
+            Intent(AndroidSettings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            val ok = runCatching {
+                context.startActivity(intent.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            }.isSuccess
+            if (ok) return
+        }
+    }
+
     override val supportsNetworkTypeRules: Boolean get() = true
 
     override val distribution: Distribution by lazy {

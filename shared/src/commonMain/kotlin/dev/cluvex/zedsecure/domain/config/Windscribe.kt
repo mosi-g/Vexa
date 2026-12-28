@@ -867,6 +867,14 @@ class WindscribeApi {
             if (hasBody) put("Content-Type", "application/x-www-form-urlencoded")
             if (!bearer.isNullOrBlank()) put("Authorization", "Bearer $bearer")
         }
+        // Account traffic: through the tunnel SOCKS when a session
+        // is up, fail closed instead of leaking the real IP (and
+        // the auth hash) direct; direct only when disconnected.
+        val socksPort = try {
+            dev.cluvex.zedsecure.core.VpnManager.sensitiveSocksPort("Windscribe account request")
+        } catch (e: IllegalStateException) {
+            throw WindscribeException(WindscribeError.NETWORK, cause = e)
+        }
         val response = httpJson(
             method = method,
             url = url,
@@ -874,6 +882,7 @@ class WindscribeApi {
             body = if (hasBody) encoded else null,
             connectTimeoutMs = 15_000,
             readTimeoutMs = 30_000,
+            socksPort = socksPort,
         )
         val root = runCatching { Json.parseToJsonElement(response.body) as? JsonObject }.getOrNull()
         val errorCode = root?.int("errorCode") ?: 0

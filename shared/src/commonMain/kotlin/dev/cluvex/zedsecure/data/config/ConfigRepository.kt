@@ -9,6 +9,7 @@ import dev.cluvex.zedsecure.platform.currentTimeMillis
 import dev.cluvex.zedsecure.platform.HttpTextResponse
 import dev.cluvex.zedsecure.platform.httpGetResponse
 import dev.cluvex.zedsecure.platform.newId
+import dev.cluvex.zedsecure.crypto.AtRestSecret
 import dev.cluvex.zedsecure.crypto.ZsxCrypto
 import dev.cluvex.zedsecure.crypto.ZsxExpiredException
 import dev.cluvex.zedsecure.crypto.ZsxMetadata
@@ -597,7 +598,7 @@ class ConfigRepository(private val store: KeyValueStore) {
     ): VpnProfile {
         val existing = id?.let { profile(it) }
         val profile = VpnProfile.fromIkev2(
-            settings = settings,
+            settings = settings.migratedSecrets(),
             id = existing?.id ?: newId(),
             addedAt = existing?.addedAt ?: currentTimeMillis(),
             name = name,
@@ -1812,13 +1813,28 @@ class ConfigRepository(private val store: KeyValueStore) {
     // planner unseals it into the engine config. Direct only: the
     // geph5 core has no upstream-proxy setting.
 
+    /**
+     * Read a sealed at-rest secret (session/auth/identity) from
+     * [key], rewriting a legacy `zsx:` value in device-bound form on
+     * first read. The rewrite only happens after the replacement
+     * round-trips (see [AtRestSecret.migrated]), and a failed write
+     * leaves the legacy value in place for the next read.
+     */
+    private fun openStoredSecret(key: String): String? {
+        val raw = store.getString(key) ?: return null
+        if (AtRestSecret.needsMigration(raw)) {
+            val migrated = AtRestSecret.migrated(raw)
+            if (migrated != raw) runCatching { store.putString(key, migrated) }
+        }
+        return Ikev2Profile.openSecret(raw)
+    }
+
     private fun gephSecretKey(subId: String) = "geph_secret_$subId"
 
     /** Saved Geph account secret for [subId] (or the Geph sub). */
     fun storedGephSecret(subId: String?): String? {
         val id = accountSubId(subId, Subscription.KIND_GEPH) ?: return null
-        val raw = store.getString(gephSecretKey(id)) ?: return null
-        return Ikev2Profile.openSecret(raw).takeIf { it.isNotBlank() }
+        return openStoredSecret(gephSecretKey(id))?.takeIf { it.isNotBlank() }
     }
 
     /** Drop the saved Geph secret (account removed / replaced). */
@@ -1913,9 +1929,9 @@ class ConfigRepository(private val store: KeyValueStore) {
     /** Saved Firefox auth for [subId] (or the Firefox sub / pending). */
     fun storedFirefoxAuth(subId: String? = null): FirefoxStoredAuth? {
         val id = accountSubId(subId, Subscription.KIND_FIREFOX)
-        val raw = (id?.let { store.getString(firefoxAuthKey(it)) }
-            ?: store.getString(FIREFOX_PENDING_AUTH_KEY)) ?: return null
-        return FirefoxStoredAuth.fromStoredJson(Ikev2Profile.openSecret(raw))
+        val plain = (id?.let { openStoredSecret(firefoxAuthKey(it)) }
+            ?: openStoredSecret(FIREFOX_PENDING_AUTH_KEY)) ?: return null
+        return FirefoxStoredAuth.fromStoredJson(plain)
     }
 
     /** Re-seal rotated tokens/quota after a refresh or pass renewal. */
@@ -2027,9 +2043,9 @@ class ConfigRepository(private val store: KeyValueStore) {
     /** Saved hide.me auth for [subId] (or the hide.me sub / pending). */
     fun storedHideMeAuth(subId: String? = null): HideMeStoredAuth? {
         val id = accountSubId(subId, Subscription.KIND_HIDEME)
-        val raw = (id?.let { store.getString(hideMeAuthKey(it)) }
-            ?: store.getString(HIDEME_PENDING_AUTH_KEY)) ?: return null
-        return HideMeStoredAuth.fromStoredJson(Ikev2Profile.openSecret(raw))
+        val plain = (id?.let { openStoredSecret(hideMeAuthKey(it)) }
+            ?: openStoredSecret(HIDEME_PENDING_AUTH_KEY)) ?: return null
+        return HideMeStoredAuth.fromStoredJson(plain)
     }
 
     /** Re-seal a rotated/renewed token after a refresh or connect. */
@@ -2126,9 +2142,9 @@ class ConfigRepository(private val store: KeyValueStore) {
     /** Saved Amnezia identity + scan settings, if any. */
     fun storedAmneziaWarp(subId: String? = null): AmneziaWarpStored? {
         val id = accountSubId(subId, Subscription.KIND_AMNEZIA)
-        val raw = (id?.let { store.getString(amneziaWarpKey(it)) }
-            ?: store.getString(AMNEZIA_WARP_PENDING_KEY)) ?: return null
-        return AmneziaWarpStored.fromStoredJson(Ikev2Profile.openSecret(raw))
+        val plain = (id?.let { openStoredSecret(amneziaWarpKey(it)) }
+            ?: openStoredSecret(AMNEZIA_WARP_PENDING_KEY)) ?: return null
+        return AmneziaWarpStored.fromStoredJson(plain)
     }
 
     /**
@@ -2289,13 +2305,13 @@ class ConfigRepository(private val store: KeyValueStore) {
             .sortedBy { if (it.windscribeProtocol == "WireGuard") 0 else 1 }
             .map { it.id }
         for (id in candidates.distinct()) {
-            val raw = store.getString(windscribeSessionKey(id)) ?: continue
-            return windscribeSessionFromStoredJson(Ikev2Profile.openSecret(raw))
+            val plain = openStoredSecret(windscribeSessionKey(id)) ?: continue
+            return windscribeSessionFromStoredJson(plain)
         }
         // Login succeeded but the install never finished (sheet
         // closed mid-fetch): the pending session still counts.
-        val pending = store.getString(WINDSCRIBE_PENDING_SESSION_KEY) ?: return null
-        return windscribeSessionFromStoredJson(Ikev2Profile.openSecret(pending))
+        val pending = openStoredSecret(WINDSCRIBE_PENDING_SESSION_KEY) ?: return null
+        return windscribeSessionFromStoredJson(pending)
     }
 
     /** Drop the saved Windscribe session (expired, or other account). */
@@ -2309,8 +2325,8 @@ class ConfigRepository(private val store: KeyValueStore) {
     /** Saved Proton guest/account auth for [subId] (or the Proton sub). */
     fun storedProtonAuth(subId: String?): ProtonStoredAuth? {
         val id = accountSubId(subId, Subscription.KIND_PROTON) ?: return null
-        val raw = store.getString(protonAuthKey(id)) ?: return null
-        return ProtonStoredAuth.fromStoredJson(Ikev2Profile.openSecret(raw))
+        val plain = openStoredSecret(protonAuthKey(id)) ?: return null
+        return ProtonStoredAuth.fromStoredJson(plain)
     }
 
     /** Drop the saved Proton auth (expired session). */
@@ -2512,7 +2528,10 @@ class ConfigRepository(private val store: KeyValueStore) {
             if (p.subscriptionId in presentFeeds || p.id in ids) return@forEach
             val payload = p.rawPayload()
             if (payload != null && !p.isLocked && payload in payloads) return@forEach
-            addedProfiles += if (p.subscriptionId.isEmpty() || p.subscriptionId in subIds) p else p.copy(subscriptionId = "")
+            // Backup files carry portable-form secrets; bind them to
+            // this device before they are persisted.
+            val bound = p.migratedSecrets()
+            addedProfiles += if (bound.subscriptionId.isEmpty() || bound.subscriptionId in subIds) bound else bound.copy(subscriptionId = "")
             ids += p.id
             if (payload != null) payloads += payload
         }
@@ -2612,9 +2631,19 @@ class ConfigRepository(private val store: KeyValueStore) {
     fun addUsage(id: String, downDelta: Long, upDelta: Long, persist: Boolean) {
         if (downDelta <= 0 && upDelta <= 0 && !persist) return
         _profiles.update { list ->
-            list.map {
-                if (it.id == id) it.copy(bytesDown = it.bytesDown + downDelta, bytesUp = it.bytesUp + upDelta)
-                else it
+            // One indexed copy instead of mapping every profile; a
+            // missing id (deleted mid-session) skips the copy entirely.
+            val index = list.indexOfFirst { it.id == id }
+            if (index < 0) {
+                list
+            } else {
+                val profile = list[index]
+                list.toMutableList().apply {
+                    this[index] = profile.copy(
+                        bytesDown = profile.bytesDown + downDelta,
+                        bytesUp = profile.bytesUp + upDelta,
+                    )
+                }
             }
         }
         if (persist) persistProfiles()
@@ -3220,22 +3249,16 @@ class ConfigRepository(private val store: KeyValueStore) {
         val ua = resolveUa(userAgent)
         val connectMs = if (quick) 8_000 else 15_000
         val readMs = if (quick) 12_000 else 20_000
-        val tunnelPort = dev.cluvex.zedsecure.core.VpnManager.activeSocksPort?.takeIf {
-            it > 0 && dev.cluvex.zedsecure.core.VpnManager.status.value.state ==
-                dev.cluvex.zedsecure.domain.model.ConnectionState.Connected
-        }
-        if (tunnelPort != null) {
-            return httpGetResponse(url, userAgent = ua, socksPort = tunnelPort, connectTimeoutMs = connectMs, readTimeoutMs = readMs)
-        }
         // Fail closed: while a VPN session is up or coming up, never
         // fall back to a direct fetch — that would hand the real IP
         // (and the subscription URL/token) to the provider, including
-        // from the unattended auto-update job.
-        val state = dev.cluvex.zedsecure.core.VpnManager.status.value.state
-        if (state.isActive) {
-            error("Subscription fetch blocked: VPN is $state but no tunnel proxy is available")
-        }
-        return httpGetResponse(url, userAgent = ua, connectTimeoutMs = connectMs, readTimeoutMs = readMs)
+        // from the unattended auto-update job. Through the tunnel
+        // SOCKS when connected; a plain socket only when no session
+        // is active or the tunnel carries this app itself
+        // (OpenConnect/IKEv2).
+        val tunnelPort = dev.cluvex.zedsecure.core.VpnManager
+            .sensitiveSocksPort("Subscription fetch")
+        return httpGetResponse(url, userAgent = ua, socksPort = tunnelPort, connectTimeoutMs = connectMs, readTimeoutMs = readMs)
     }
 
     private fun fetchSingBox(url: String, quick: Boolean = false): String? {
@@ -3299,7 +3322,13 @@ class ConfigRepository(private val store: KeyValueStore) {
             address = "•••",
             port = 0,
             transportLabel = "Locked · .zsx",
-            source = ProfileSource.Sealed(Base64.encode(resealed)),
+            // The resealed .zsx bytes are portable/obfuscation-only;
+            // wrap them device-bound for storage where possible.
+            // VpnProfile.openSealedPayload reads both forms.
+            source = ProfileSource.Sealed(
+                if (AtRestSecret.platformBacked) AtRestSecret.seal(Base64.encode(resealed))
+                else Base64.encode(resealed),
+            ),
             addedAt = currentTimeMillis(),
             isLocked = true,
             note = meta.note.takeIf { it.isNotBlank() },
@@ -3334,7 +3363,24 @@ class ConfigRepository(private val store: KeyValueStore) {
             store.putString(KEY_PROFILES, json.encodeToString(deduped))
             LogBus.append("I/Servers removed ${loaded.size - deduped.size} duplicate saved servers")
         }
-        return relabelCrossChains(moveWarpToAether(repairOpenVpnType(deduped)))
+        return relabelCrossChains(moveWarpToAether(repairOpenVpnType(migrateProfileSecrets(deduped))))
+    }
+
+    /**
+     * Rewrite legacy-sealed profile secrets (IKEv2 fields, stored
+     * locked configs) in device-bound form on first load, persisting
+     * only when something actually changed. A profile whose secret
+     * cannot be migrated is kept byte-identical (see
+     * [AtRestSecret.migrated]), so this never loses a credential.
+     */
+    private fun migrateProfileSecrets(profiles: List<VpnProfile>): List<VpnProfile> {
+        if (!AtRestSecret.platformBacked) return profiles
+        val migrated = profiles.map { it.migratedSecrets() }
+        if (migrated != profiles) {
+            runCatching { store.putString(KEY_PROFILES, json.encodeToString(migrated)) }
+            LogBus.append("I/Servers stored secrets re-sealed with the device key")
+        }
+        return migrated
     }
 
     private fun moveWarpToAether(profiles: List<VpnProfile>): List<VpnProfile> {

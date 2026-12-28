@@ -26,6 +26,15 @@
     <string name="json_broken">خطای JSON: %1$s</string>
     <string name="singbox_json_title">JSON برای sing-box</string>
     <string name="singbox_json_invalid">JSON معتبر sing-box نیست</string>
+    <string name="raw_leak_title">این کانفیگ ممکن است نشتی داشته باشد</string>
+    <string name="raw_leak_body">کانفیگ خام با روتینگ و DNS خودش، دقیقاً همان‌طور که نوشته شده اجرا می‌شود. این کانفیگ تنظیماتی دارد که می‌تواند ترافیک یا DNS را بیرون از تونل بفرستد:</string>
+    <string name="raw_leak_default_direct">خروجی پیش‌فرض مستقیم (direct) است، پس ترافیکی که با هیچ قاعده‌ای جور نشود بدون تونل بیرون می‌رود.</string>
+    <string name="raw_leak_direct_rule">یک قاعدهٔ روتینگ ترافیک را مستقیم می‌فرستد، بدون اینکه آن را به سایت‌ها یا آدرس‌های مشخصی محدود کند.</string>
+    <string name="raw_leak_plaintext_dns">DNS از یک سرور متن ساده استفاده می‌کند، پس پرس‌وجوها خوانا هستند و می‌شود آن‌ها را جعل کرد.</string>
+    <string name="raw_leak_direct_dns">DNS به ریزالور سیستم/محلی می‌رود، بیرون از تونل.</string>
+    <string name="raw_leak_sniffing_off">از قواعد دامنه استفاده شده ولی sniffing خاموش است، پس ممکن است قواعد اعمال نشوند و ترافیک به خروجی پیش‌فرض بیفتد.</string>
+    <string name="raw_leak_import_anyway">با این حال وارد کن</string>
+    <string name="webview_tunnel_warning">وصل هستی، ولی این صفحهٔ ورود هنوز نمی‌تواند از تونل استفاده کند، پس سایت آی‌پی واقعی‌ات را می‌بیند. اگر مهم است اول قطع کن.</string>
     <string name="servers_usage">↓\u00A0%1$s · ↑\u00A0%2$s</string>
     <string name="servers_actions">گزینه‌های بیشتر</string>
     <string name="servers_empty_title">هنوز سروری نیست</string>
@@ -860,6 +869,11 @@
     <string name="ssh_cipher_legacy">AES-128-CTR (قدیمی)</string>
     <string name="kill_switch">کیل‌سوییچ</string>
     <string name="kill_switch_sum">اگر VPN قطع شد به‌جای نشت، همهٔ ترافیک را مسدود کن و خودکار دوباره وصل شو.</string>
+    <string name="vpn_lockdown_sum">برای حفاظت کامل از نشتی، تنظیمات VPN سیستم را باز کنید، Vexa را انتخاب کنید و «VPN همیشه‌روشن» و «مسدود کردن اتصال بدون VPN» را روشن کنید. این کار کرش و ری‌استارت را هم پوشش می‌دهد که کیل‌سوییچ داخل اپ نمی‌تواند.</string>
+    <string name="vpn_lockdown_title">قفل اندروید (VPN همیشه‌روشن)</string>
+    <string name="vpn_bypass_lan_not_bypass">دور نزدن LAN (ترافیک محلی از تونل)</string>
+    <string name="vpn_bypass_lan_bypass">دور زدن LAN (ترافیک محلی مستقیم)</string>
+    <string name="vpn_bypass_lan_follow_config">پیروی از کانفیگ مسیریابی (ممکن است LAN دور زده شود)</string>
     <string name="tor_bridges_title">پل‌ها</string>
     <string name="tor_bridges_browse_sum">مرور، پینگ و انتخاب پل‌ها</string>
     <string name="tor_bridges_hint">انتخاب کن کدام پل‌ها استفاده شوند، یا همه را انتخاب‌شده بگذار. پینگ نشان می‌دهد اولین گامِ هر پل در دسترس هست یا نه: رلهٔ مستقیم، یا endpointِ فرانتینگ یا broker برای Snowflake و meek.</string>

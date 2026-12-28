@@ -749,6 +749,7 @@ object DesktopVpn {
                     socksPort = socksPort,
                     clashApiPort = localPort(METRICS_PORT, setOf(socksPort)),
                     lan = settingsProvider().lanShare(),
+                    logLevel = settingsProvider().logLevel.value,
                 )
             }.getOrElse { VpnManager.onError(it.message ?: "Not a usable sing-box config"); return@thread }
             val core = adopt(XrayCore(work))

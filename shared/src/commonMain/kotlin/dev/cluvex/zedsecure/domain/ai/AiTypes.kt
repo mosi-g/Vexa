@@ -1,11 +1,8 @@
 package dev.cluvex.zedsecure.domain.ai
 
-import dev.cluvex.zedsecure.crypto.ZsxCrypto
-import dev.cluvex.zedsecure.crypto.ZsxSealRequest
+import dev.cluvex.zedsecure.crypto.AtRestSecret
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
 
 enum class AiProvider(
 
@@ -57,34 +54,27 @@ data class AiSettings(
         },
     )
 
+    /** Copy with legacy-sealed keys rewritten in device-bound form. */
+    fun migratedSecrets(): AiSettings =
+        copy(sealedKeys = sealedKeys.mapValues { AtRestSecret.migrated(it.value) })
+
+    /** Copy with device-bound keys rewritten portable for export. */
+    fun portableSecrets(): AiSettings =
+        copy(sealedKeys = sealedKeys.mapValues { AtRestSecret.portable(it.value) })
+
     fun withModel(provider: AiProvider, id: String): AiSettings =
         copy(models = models.toMutableMap().apply { put(provider.name, id) })
 
     companion object {
-        const val SEALED_PREFIX = "zsx:"
+        /** Legacy portable prefix; current seals use [AtRestSecret.PREFIX]. */
+        const val SEALED_PREFIX = AtRestSecret.LEGACY_PREFIX
 
-        @OptIn(ExperimentalEncodingApi::class)
-        internal fun sealSecret(plain: String): String {
-            if (plain.isBlank()) return ""
-            if (plain.startsWith(SEALED_PREFIX)) return plain
-            return runCatching {
-                val sealed = ZsxCrypto.seal(
-                    ZsxSealRequest(
-                        configPayload = plain,
-                        nameEn = "", nameFa = "", note = "", expiresAt = null, password = null,
-                    ),
-                )
-                SEALED_PREFIX + Base64.encode(sealed)
-            }.getOrDefault(plain)
-        }
+        // API keys are app-private at-rest secrets: device-bound
+        // where the platform offers a held key (Android Keystore),
+        // legacy form still readable. See AtRestSecret.
+        internal fun sealSecret(plain: String): String = AtRestSecret.seal(plain)
 
-        @OptIn(ExperimentalEncodingApi::class)
-        internal fun openSecret(stored: String): String {
-            if (!stored.startsWith(SEALED_PREFIX)) return stored
-            return runCatching {
-                ZsxCrypto.open(Base64.decode(stored.removePrefix(SEALED_PREFIX)), password = null)
-            }.getOrDefault("")
-        }
+        internal fun openSecret(stored: String): String = AtRestSecret.open(stored)
     }
 }
 
