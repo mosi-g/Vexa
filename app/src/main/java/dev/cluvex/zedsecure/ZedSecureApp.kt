@@ -83,6 +83,6 @@ class ZedSecureApp : Application(), SingletonImageLoader.Factory {
             .build()
 
     private companion object {
-        const val IMAGE_MEMORY_CACHE_BYTES = 16 * 1024 * 1024
+        const val IMAGE_MEMORY_CACHE_BYTES = 16L * 1024 * 1024
     }
 }

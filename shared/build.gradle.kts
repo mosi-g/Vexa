@@ -21,7 +21,11 @@ kotlin {
         compileSdk = 37
         minSdk = 24
     }
-    jvm("desktop")
+    jvm("desktop") {
+        testRuns["test"].executionTask.configure {
+            useJUnitPlatform()
+        }
+    }
     if (iosTargets) {
         listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
             target.binaries.framework {
@@ -87,11 +91,11 @@ kotlin {
             }
         }
         // The JVM (desktop) target is where commonTest runs in CI
-        // (:shared:desktopTest); it needs the JUnit 5 variant.
+        // (:shared:desktopTest); useJUnitPlatform() on the desktop
+        // test task makes kotlin("test") resolve to its JUnit 5 variant.
         getByName("desktopTest") {
             dependsOn(commonTest)
             dependencies {
-                implementation(kotlin("test-junit5"))
                 implementation("org.junit.platform:junit-platform-launcher")
             }
         }
