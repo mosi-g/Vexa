@@ -1698,7 +1698,6 @@
     <string name="glass_test">测试</string>
     <string name="glass_testing">正在测试…</string>
     <string name="glass_measuring">正在测量…</string>
-    <string name="glass_updated_now">刚刚更新</string>
     <string name="glass_updated_min">%1$d 分钟前更新</string>
     <string name="glass_not_connected_card">连接后可查看出口 IP</string>
     <string name="glass_ip_address">IP 地址</string>

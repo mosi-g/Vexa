@@ -1651,7 +1651,6 @@
     <string name="glass_test">Probar</string>
     <string name="glass_testing">Probando…</string>
     <string name="glass_measuring">Midiendo…</string>
-    <string name="glass_updated_now">Actualizado ahora mismo</string>
     <string name="glass_updated_min">Actualizado hace %1$d min</string>
     <string name="glass_not_connected_card">Conéctate para ver tu IP de salida</string>
     <string name="glass_ip_address">Dirección IP</string>

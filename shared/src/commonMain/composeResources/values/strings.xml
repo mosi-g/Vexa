@@ -1888,7 +1888,6 @@
     <string name="glass_test">Test</string>
     <string name="glass_testing">Testing…</string>
     <string name="glass_measuring">Measuring…</string>
-    <string name="glass_updated_now">Updated just now</string>
     <string name="glass_updated_min">Updated %1$d min ago</string>
     <string name="glass_not_connected_card">Connect to see your exit IP</string>
     <string name="glass_ip_address">IP Address</string>

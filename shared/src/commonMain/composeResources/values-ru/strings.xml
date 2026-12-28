@@ -1698,7 +1698,6 @@
     <string name="glass_test">Проверить</string>
     <string name="glass_testing">Проверка…</string>
     <string name="glass_measuring">Измерение…</string>
-    <string name="glass_updated_now">Обновлено только что</string>
     <string name="glass_updated_min">Обновлено %1$d мин назад</string>
     <string name="glass_not_connected_card">Подключитесь, чтобы увидеть IP выхода</string>
     <string name="glass_ip_address">IP-адрес</string>

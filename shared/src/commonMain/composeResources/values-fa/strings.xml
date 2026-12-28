@@ -1866,7 +1866,6 @@
     <string name="glass_test">تست</string>
     <string name="glass_testing">در حال تست…</string>
     <string name="glass_measuring">در حال اندازه‌گیری…</string>
-    <string name="glass_updated_now">همین حالا به‌روز شد</string>
     <string name="glass_updated_min">%1$d دقیقه پیش به‌روز شد</string>
     <string name="glass_not_connected_card">برای دیدن IP خروجی وصل شوید</string>
     <string name="glass_ip_address">آدرس IP</string>
