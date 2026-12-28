@@ -430,14 +430,14 @@ private fun LanternOptionRow(
                     Box(
                         Modifier
                             .clip(CircleShape)
-                            .background(if (noir) noirColours.accent else colours.primary)
+                            .background(colours.primary)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             stringResource(Res.string.lantern_fastest),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (noir) noirColours.onAccent else colours.onPrimary,
+                            color = colours.onPrimary,
                             maxLines = 1,
                         )
                     }

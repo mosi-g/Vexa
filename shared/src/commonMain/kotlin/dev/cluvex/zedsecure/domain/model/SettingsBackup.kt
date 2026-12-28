@@ -29,7 +29,7 @@ object SettingsBackup {
                 "settings",
                 json.encodeToJsonElement(
                     AppSettings.serializer(),
-                    settings.copy(ai = settings.ai.portableSecrets()).portableProxySecrets(),
+                    settings.portableProxySecrets(),
                 ),
             )
         },
@@ -39,6 +39,6 @@ object SettingsBackup {
         val root = json.parseToJsonElement(text).jsonObject
         val body = root["settings"]?.takeIf { root.containsKey(MARK) } ?: return null
         json.decodeFromJsonElement(AppSettings.serializer(), body)
-            .let { it.copy(ai = it.ai.migratedSecrets()).openedProxySecrets() }
+            .let { it.openedProxySecrets() }
     }.getOrNull()
 }
