@@ -143,4 +143,20 @@
     <string name="hideme_auth_failed">hide.me refused the sign-in; open Accounts and sign in again or continue as guest</string>
     <string name="hideme_upgrade">hide.me refused this client version (403); an app update may be needed</string>
     <string name="hideme_failed">hide.me connection failed: %1$s</string>
+    <string name="chain_problem_cycle">Chain loop detected: %1$s. Remove one hop so the tunnel does not dial through itself.</string>
+    <string name="chain_problem_duplicate">“%1$s” appears twice in this chain. Each hop can be used only once.</string>
+    <string name="chain_problem_same_endpoint">“%1$s” and “%2$s” dial the same server, so the chain would loop through one endpoint. Pick different servers.</string>
+    <string name="chain_problem_same_profile">“%1$s” cannot be both the carrier and the exit of a chain.</string>
+    <string name="chain_problem_too_few">“%1$s” needs at least two hops.</string>
+    <string name="chain_problem_member_unusable">“%1$s” (%2$s) cannot be a hop in a proxy chain. Use it in a cross chain instead.</string>
+    <string name="chain_problem_serverless_not_first">Serverless hop “%1$s” must be the first hop of the chain.</string>
+    <string name="chain_problem_multiple_serverless">This chain has more than one serverless hop (“%1$s”). Only one is allowed, as the first hop.</string>
+    <string name="chain_problem_firefox_port">The Firefox carrier cannot dial “%1$s” on port %2$s; it only allows ports 80, 443, 8080 and 8443. Pick another exit or carrier.</string>
+    <string name="chain_problem_nested_cross">“%1$s” is itself a cross chain and cannot be nested inside another one.</string>
+    <string name="chain_carrier_failed">Carrier hop “%1$s” failed. Traffic is held and the chain will retry; disconnect to stop.</string>
+    <string name="chain_exit_failed">Exit hop “%1$s” failed through the carrier. Traffic is held and the chain will retry; disconnect to stop.</string>
+    <string name="chain_failed">Chain “%1$s” failed. Traffic is held and it will retry; disconnect to stop.</string>
+    <string name="chain_dns_invalid_title">Invalid DNS entry</string>
+    <string name="chain_dns_invalid_body">Enter an IP address (for example 9.9.9.9) or an https DoH URL. Invalid entries are ignored and a safe default is used instead, so queries never leak outside the tunnel.</string>
+    <string name="engine_connect_timeout">%1$s could not finish connecting in time. Check the network, or try another server.</string>
 </resources>

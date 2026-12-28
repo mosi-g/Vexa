@@ -108,43 +108,28 @@ fun MainScaffold(
     }
     val glassSearch = androidx.compose.runtime.remember { dev.cluvex.zedsecure.ui.glass.GlassSearchState() }
 
-    // Home location for the map: check automatically once on every app open
-    // (while no VPN is carrying the traffic, so the answer is the real
-    // location — e.g. Shiraz) and remember it in settings. If a VPN is
-    // already up at open, the saved location is kept and the check runs
-    // when the tunnel next goes idle instead of overwriting home with the
-    // exit location.
-    var originChecked by androidx.compose.runtime.remember { mutableStateOf(false) }
-    val originVpnStatus by dev.cluvex.zedsecure.core.VpnManager.status.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(originVpnStatus.state) {
-        if (originChecked) return@LaunchedEffect
-        val state = originVpnStatus.state
-        if (state.isActive || state.isTransitioning) return@LaunchedEffect
-        if (dev.cluvex.zedsecure.core.VpnManager.deviceVpnActive()) return@LaunchedEffect
-        originChecked = true
-        val info = runCatching {
-            dev.cluvex.zedsecure.data.net.NetworkInfoRepository()
-                .fetchInfo(settings.ipApiUrl.ifBlank { null }, force = true)
-        }.getOrNull() ?: return@LaunchedEffect
-        val code = info.countryCode?.takeIf { it.isNotBlank() }?.uppercase()
-            ?: return@LaunchedEffect
-        if (info.underVpn || info.viaTunnel) {
-            // That was an exit location, not home; keep the saved one and
-            // allow a retry on the next connection-state change.
-            originChecked = false
+    // Home country for the map, read offline from the mobile network or SIM.
+    // No request leaves the device and no city is stored.
+    androidx.compose.runtime.LaunchedEffect(platform, settings.autoGeolocation) {
+        if (!settings.autoGeolocation) {
+            // Master switch off: forget the remembered home country and
+            // do not read SIM/mobile-network country at all.
+            onUpdateSettings { it.copy(verifiedOriginCode = "", verifiedOriginLabel = "") }
             return@LaunchedEffect
         }
-        val label = listOfNotNull(
-            info.city?.takeIf { it.isNotBlank() },
-            info.country?.takeIf { it.isNotBlank() },
-        ).joinToString(", ")
+        val code = listOfNotNull(platform.mobileNetworkCountry, platform.simCountry)
+            .map { it.trim().uppercase() }
+            .firstOrNull { it.length == 2 }
         onUpdateSettings {
-            it.copy(
-                verifiedOriginCode = code,
-                verifiedOriginLabel = label.ifBlank {
-                    if (code == it.verifiedOriginCode) it.verifiedOriginLabel else label
-                },
-            )
+            if (code == null) {
+                // Drop a city saved by an older version; keep the country.
+                it.copy(verifiedOriginLabel = it.verifiedOriginLabel.substringAfterLast(", "))
+            } else {
+                it.copy(
+                    verifiedOriginCode = code,
+                    verifiedOriginLabel = dev.cluvex.zedsecure.platform.countryDisplayName(code, english = true) ?: code,
+                )
+            }
         }
     }
     val glassShrink = settings.glass.shrinkTabBar
@@ -384,7 +369,7 @@ fun MainScaffold(
                     design = settings.appDesign,
                     originCode = settings.verifiedOriginCode,
                     originLabel = settings.verifiedOriginLabel,
-                    showLocation = settings.detectServerLocation,
+                    showLocation = settings.autoGeolocation && settings.detectServerLocation,
                     contentPadding = innerPadding,
                     onToggleConnection = onToggleConnection,
 
@@ -464,7 +449,7 @@ fun MainScaffold(
 
                         onActiveServerChanged()
                     },
-                    detectServerLocation = settings.detectServerLocation,
+                    detectServerLocation = settings.autoGeolocation && settings.detectServerLocation,
                     onDetectServerLocation = { v -> onUpdateSettings { it.copy(detectServerLocation = v) } },
                     dnsPoolEnabled = settings.dnsPoolEnabled,
                     dnsPoolText = settings.dnsPoolText,
@@ -493,13 +478,9 @@ fun MainScaffold(
                         reduceMotion = settings.reduceMotion,
                         ipApiUrl = settings.ipApiUrl,
                         personalization = settings.toPersonalization(),
-                        savedOriginCode = settings.verifiedOriginCode,
-                        savedOriginLabel = settings.verifiedOriginLabel,
-                        onRealLocation = { code, label ->
-                            if (code != settings.verifiedOriginCode || label != settings.verifiedOriginLabel) {
-                                onUpdateSettings { it.copy(verifiedOriginCode = code, verifiedOriginLabel = label) }
-                            }
-                        },
+                        savedOriginCode = if (settings.autoGeolocation) settings.verifiedOriginCode else "",
+                        savedOriginLabel = if (settings.autoGeolocation) settings.verifiedOriginLabel else "",
+                        autoGeolocation = settings.autoGeolocation,
                     )
                 }
                 TopDestination.Routing -> dev.cluvex.zedsecure.ui.components.ProvidePageBack(null) {

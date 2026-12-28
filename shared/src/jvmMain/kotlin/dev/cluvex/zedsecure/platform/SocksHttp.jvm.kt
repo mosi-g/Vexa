@@ -77,12 +77,60 @@ internal fun rawHttpViaSocks(
     connectTimeoutMs: Int,
     readTimeoutMs: Int,
     redirects: Int = 5,
+): RawHttpResponse =
+    rawHttp(method, url, headers, body, socksPort, connectTimeoutMs, readTimeoutMs, redirects)
+
+/**
+ * Raw HTTP/1.1 client. With [socksPort] the connection goes through
+ * the tunnel SOCKS front (host name resolved at the far end);
+ * without it, a plain direct socket. The direct form exists for
+ * one narrow case: an explicit user-entered http:// subscription
+ * URL on Android, where the Network Security Config now forbids
+ * cleartext in the platform HTTP stack (arbitrary subscription
+ * hosts cannot be allowlisted in that static config). Routing
+ * only that deliberate user choice here keeps http subscriptions
+ * working while every app-chosen endpoint stays https-only under
+ * the NSC. TLS (https, including an http -> https redirect) is
+ * still verified with endpoint identification in [tlsOver].
+ */
+@OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+internal fun rawHttp(
+    method: String,
+    url: String,
+    headers: Map<String, String>,
+    body: ByteArray?,
+    socksPort: Int?,
+    connectTimeoutMs: Int,
+    readTimeoutMs: Int,
+    redirects: Int = 5,
 ): RawHttpResponse {
     val uri = URI(url)
     val https = uri.scheme.equals("https", ignoreCase = true)
     if (!https && !uri.scheme.equals("http", ignoreCase = true)) throw IOException("unsupported address $url")
-    val host = uri.host?.removePrefix("[")?.removeSuffix("]") ?: throw IOException("no host in $url")
-    val port = if (uri.port > 0) uri.port else if (https) 443 else 80
+    // URI.host is null for registry-based authorities (e.g. an
+    // underscore in the host name, which subscription panels do
+    // use and HttpURLConnection accepted); fall back to parsing
+    // the authority by hand so those URLs keep working.
+    val authority = uri.rawAuthority.orEmpty()
+    val hostPort = authority.substringAfterLast('@')
+    val parsedHost: String
+    val parsedPort: Int
+    if (hostPort.startsWith("[")) {
+        val close = hostPort.indexOf(']')
+        parsedHost = if (close > 0) hostPort.substring(1, close) else hostPort
+        parsedPort = hostPort.substring(close + 1).removePrefix(":").toIntOrNull() ?: -1
+    } else {
+        parsedHost = hostPort.substringBefore(':')
+        parsedPort = hostPort.substringAfter(':', "").toIntOrNull() ?: -1
+    }
+    val host = (uri.host ?: parsedHost).removePrefix("[").removeSuffix("]")
+        .takeIf { it.isNotEmpty() } ?: throw IOException("no host in $url")
+    val port = when {
+        uri.port > 0 -> uri.port
+        parsedPort > 0 -> parsedPort
+        https -> 443
+        else -> 80
+    }
     val target = (uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
     val shownHost = if (host.contains(':')) "[$host]" else host
     val hostHeader = if (port == (if (https) 443 else 80)) shownHost else "$shownHost:$port"
@@ -91,8 +139,12 @@ internal fun rawHttpViaSocks(
     try {
         raw.tcpNoDelay = true
         raw.soTimeout = readTimeoutMs
-        raw.connect(InetSocketAddress("127.0.0.1", socksPort), connectTimeoutMs)
-        socks5Handshake(raw, host, port, LocalProxyAuth.current)
+        if (socksPort != null) {
+            raw.connect(InetSocketAddress("127.0.0.1", socksPort), connectTimeoutMs)
+            socks5Handshake(raw, host, port, LocalProxyAuth.current)
+        } else {
+            raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
+        }
         val socket: Socket = if (https) tlsOver(raw, host, port, readTimeoutMs) else raw
         val out = BufferedOutputStream(socket.getOutputStream())
         val head = buildString {
@@ -109,6 +161,17 @@ internal fun rawHttpViaSocks(
                 ) {
                     append(cleanKey).append(": ").append(cleanValue).append("\r\n")
                 }
+            }
+            val userInfo = uri.rawUserInfo
+            if (!userInfo.isNullOrEmpty() &&
+                headers.keys.none { it.equals("authorization", ignoreCase = true) }
+            ) {
+                // kotlin.io.encoding, not java.util.Base64 (API 26+;
+                // minSdk is 24).
+                val basic = kotlin.io.encoding.Base64.encode(
+                    userInfo.encodeToByteArray(),
+                )
+                append("Authorization: Basic ").append(basic).append("\r\n")
             }
             if (headers.keys.none { it.equals("accept", ignoreCase = true) }) append("Accept: */*\r\n")
             append("Accept-Encoding: identity\r\n")
@@ -150,7 +213,7 @@ internal fun rawHttpViaSocks(
             val nextHeaders = if (sameOrigin) headers else headers.filterKeys {
                 it.lowercase() !in setOf("authorization", "cookie", "proxy-authorization")
             }
-            return rawHttpViaSocks(
+            return rawHttp(
                 method = if (keep) method else "GET",
                 url = next.toString(),
                 headers = nextHeaders,

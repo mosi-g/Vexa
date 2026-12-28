@@ -163,3 +163,32 @@ internal fun LazyListScope.chainCandidateItems(
         }
     }
 }
+
+/** Localized chain-validation reason, naming the offending hop. */
+@Composable
+internal fun chainProblemText(
+    problem: dev.cluvex.zedsecure.domain.config.ChainProblem,
+): String = when (problem.kind) {
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.Cycle ->
+        stringResource(Res.string.chain_problem_cycle, problem.detail)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.DuplicateHop ->
+        stringResource(Res.string.chain_problem_duplicate, problem.hop)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.SameEndpoint ->
+        stringResource(Res.string.chain_problem_same_endpoint, problem.hop, problem.other)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.SameProfile ->
+        stringResource(Res.string.chain_problem_same_profile, problem.hop)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.TooFewMembers ->
+        stringResource(Res.string.chain_problem_too_few, problem.hop)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.MemberNotUsable ->
+        stringResource(Res.string.chain_problem_member_unusable, problem.hop, problem.detail)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.ServerlessNotFirst ->
+        stringResource(Res.string.chain_problem_serverless_not_first, problem.hop)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.MultipleServerless ->
+        stringResource(Res.string.chain_problem_multiple_serverless, problem.hop)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.UdpAfterTcp ->
+        stringResource(Res.string.chain_udp_hop_unsupported, problem.hop, problem.other)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.FirefoxPort ->
+        stringResource(Res.string.chain_problem_firefox_port, problem.hop, problem.detail)
+    dev.cluvex.zedsecure.domain.config.ChainProblemKind.NestedCrossChain ->
+        stringResource(Res.string.chain_problem_nested_cross, problem.hop)
+}

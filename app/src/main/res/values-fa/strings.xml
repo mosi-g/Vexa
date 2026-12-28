@@ -136,4 +136,20 @@
     <string name="hideme_auth_failed">hide.me ورود را رد کرد؛ از بخش حساب‌ها دوباره وارد شوید یا به‌صورت مهمان ادامه دهید</string>
     <string name="hideme_upgrade">hide.me این نسخه کلاینت را رد کرد (403)؛ شاید آپدیت اپ لازم باشد</string>
     <string name="hideme_failed">اتصال hide.me ناموفق بود: %1$s</string>
+    <string name="chain_problem_cycle">حلقه در زنجیره شناسایی شد: %1$s. یک گره را حذف کنید تا تونل از داخل خودش عبور نکند.</string>
+    <string name="chain_problem_duplicate">«%1$s» دو بار در این زنجیره آمده است. هر گره فقط یک بار قابل استفاده است.</string>
+    <string name="chain_problem_same_endpoint">«%1$s» و «%2$s» به یک سرور وصل می‌شوند و زنجیره دور خودش می‌چرخد. سرورهای متفاوت انتخاب کنید.</string>
+    <string name="chain_problem_same_profile">«%1$s» نمی‌تواند هم حامل و هم خروجی زنجیره باشد.</string>
+    <string name="chain_problem_too_few">«%1$s» دست‌کم به دو گره نیاز دارد.</string>
+    <string name="chain_problem_member_unusable">«%1$s» (%2$s) نمی‌تواند گره زنجیره پروکسی باشد. آن را در زنجیره بین‌موتوری استفاده کنید.</string>
+    <string name="chain_problem_serverless_not_first">گره بدون سرور «%1$s» باید اولین گره زنجیره باشد.</string>
+    <string name="chain_problem_multiple_serverless">این زنجیره بیش از یک گره بدون سرور دارد («%1$s»). فقط یکی مجاز است، آن هم به‌عنوان گره اول.</string>
+    <string name="chain_problem_firefox_port">حامل Firefox نمی‌تواند به «%1$s» روی پورت %2$s وصل شود؛ فقط پورت‌های 80، 443، 8080 و 8443 مجاز است. خروجی یا حامل دیگری انتخاب کنید.</string>
+    <string name="chain_problem_nested_cross">«%1$s» خودش یک زنجیره بین‌موتوری است و نمی‌تواند داخل زنجیره دیگری قرار بگیرد.</string>
+    <string name="chain_carrier_failed">گره حامل «%1$s» قطع شد. ترافیک نگه داشته شده و زنجیره دوباره تلاش می‌کند؛ برای توقف، قطع اتصال کنید.</string>
+    <string name="chain_exit_failed">گره خروجی «%1$s» از داخل حامل قطع شد. ترافیک نگه داشته شده و زنجیره دوباره تلاش می‌کند؛ برای توقف، قطع اتصال کنید.</string>
+    <string name="chain_failed">زنجیره «%1$s» قطع شد. ترافیک نگه داشته شده و دوباره تلاش می‌کند؛ برای توقف، قطع اتصال کنید.</string>
+    <string name="chain_dns_invalid_title">ورودی DNS نامعتبر</string>
+    <string name="chain_dns_invalid_body">یک آی‌پی (مثلاً 9.9.9.9) یا آدرس https برای DoH وارد کنید. ورودی نامعتبر نادیده گرفته می‌شود و پیش‌فرض امن به کار می‌رود تا پرس‌وجوها بیرون تونل نشت نکنند.</string>
+    <string name="engine_connect_timeout">%1$s نتوانست به‌موقع اتصالش را کامل کند. شبکه را بررسی کنید یا سرور دیگری را امتحان کنید.</string>
 </resources>

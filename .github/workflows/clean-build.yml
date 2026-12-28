@@ -1,0 +1,79 @@
+name: clean-build
+
+# Builds from scratch with no Gradle cache anywhere: setup-gradle caching
+# is disabled, GRADLE_USER_HOME points at a fresh empty directory (so the
+# wrapper distribution, dependency cache, daemon and build cache all start
+# cold), and Gradle itself runs with --no-build-cache
+# --no-configuration-cache. This catches "works only because of a stale
+# cache" breakage that the cached check.yml cannot see.
+#
+# It is deliberately not a per-PR gate — a cold build re-downloads every
+# dependency. It runs weekly and on demand. Local equivalent: docs/BUILD.md.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Mondays 04:17 UTC (off the hour to dodge the scheduled-job rush).
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-build
+  cancel-in-progress: false
+
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home-clean
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-disabled: true
+      - name: Engines for the Android build
+        run: bash tools/get-cores.sh android
+      - name: Generate ephemeral debug keystore
+        run: |
+          keytool -genkeypair -v -keystore app/debug.keystore -storetype PKCS12 \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=Android Debug,O=Android,C=US"
+      - name: Clean build (no caches) and shared unit tests
+        run: |
+          ./gradlew --no-daemon --no-build-cache --no-configuration-cache \
+            clean :app:assembleDebug :app:compileDebugAndroidTestKotlin \
+            :desktop:compileKotlin :shared:desktopTest
+      - name: Verify the arm64 APK came out of the clean build
+        run: |
+          set -e
+          APK=app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          ls -lh "$APK"
+          sha256sum "$APK"
+          unzip -l "$APK" | grep -F "lib/arm64-v8a/libaether.so"
+
+      # Lightweight dependency snapshot for the audit trail (see
+      # docs/BUILD.md, "Dependency audit"). A full OWASP dependency-check
+      # run needs an NVD API key and a multi-GB database; Dependabot
+      # (.github/dependabot.yml) covers vulnerability alerts instead.
+      - name: Dependency report
+        run: |
+          set -e
+          mkdir -p dependency-report
+          ./gradlew --no-daemon --no-configuration-cache \
+            :app:dependencies --configuration releaseRuntimeClasspath \
+            > dependency-report/app-release-runtime.txt
+          ./gradlew --no-daemon --no-configuration-cache \
+            :shared:dependencies --configuration desktopRuntimeClasspath \
+            > dependency-report/shared-desktop-runtime.txt || true
+          wc -l dependency-report/*.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Vexa-dependency-report
+          path: dependency-report/
+          retention-days: 30

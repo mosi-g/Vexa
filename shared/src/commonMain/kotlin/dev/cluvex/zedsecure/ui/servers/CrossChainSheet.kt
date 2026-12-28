@@ -46,7 +46,7 @@ fun CrossChainSheet(
     exits: List<VpnProfile>,
     carriers: List<VpnProfile>,
 
-    pairError: (inner: VpnProfile, outer: VpnProfile) -> String?,
+    pairProblem: (inner: VpnProfile, outer: VpnProfile) -> dev.cluvex.zedsecure.domain.config.ChainProblem?,
     onDismiss: () -> Unit,
     onSave: (name: String, innerId: String, outerId: String) -> Unit,
     initialName: String = "",
@@ -66,7 +66,7 @@ fun CrossChainSheet(
     val outer = carriers.firstOrNull { it.id == outerId }
 
     val sameProfile = innerId.isNotEmpty() && innerId == outerId
-    val incompatible = if (inner != null && outer != null && !sameProfile) pairError(inner, outer) else null
+    val incompatible = if (inner != null && outer != null && !sameProfile) pairProblem(inner, outer) else null
     val valid = inner != null && outer != null && !sameProfile && incompatible == null
 
     val options = (if (slot == CrossSlot.CARRIER) carriers else exits).filterByChainQuery(query)
@@ -199,7 +199,7 @@ fun CrossChainSheet(
                 }
                 if (incompatible != null) {
                     Text(
-                        incompatible,
+                        chainProblemText(incompatible),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

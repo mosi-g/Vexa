@@ -2066,4 +2066,7 @@
     <string name="aether_problem_ech_domain">El dominio de ECH debe ser un nombre como cloudflare-ech.com</string>
     <string name="aether_problem_final_mask">El finalmask debe ser un objeto JSON</string>
     <string name="aether_problem_command">El comando no tiene argumentos</string>
+    <string name="lan_open_title">¿Compartir sin contraseña?</string>
+    <string name="lan_open_message">Cualquier persona en esta red podrá usar tu conexión.</string>
+    <string name="lan_open_confirm">Compartir igualmente</string>
 </resources>

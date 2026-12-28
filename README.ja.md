@@ -51,7 +51,7 @@ Android ではすべてのエンジンを使えます。Linux、Windows、macOS 
 
 ## ダウンロード
 
-**Android:** [Google Play](https://play.google.com/store/apps/details?id=com.zedsecure.vpn)、または [Releases](https://github.com/CluvexStudio/ZedSecure/releases/latest) からお使いのデバイス向けの APK を入手してください（ほぼすべてのスマートフォンは `arm64-v8a`、古い機種は `armeabi-v7a`、Intel 搭載のタブレット、Chromebook、エミュレーターは `x86` と `x86_64`）。
+**Android:** Vexa の APK は ARM64（`arm64-v8a`）専用です。`armeabi-v7a`、`x86`、`x86_64` 向けの Android APK はありません。
 
 **Linux:** Releases から x86_64 用または ARM64 用の `.deb`、`.rpm`、`.AppImage`、`.tar.gz` を入手できます。Arch Linux では、コミュニティパッケージ [`zedsecure-bin`](https://aur.archlinux.org/packages/zedsecure-bin) が AUR にあります：`yay -S zedsecure-bin`。NixOS では `nix run github:CluvexStudio/ZedSecure` を実行します。
 
@@ -63,7 +63,7 @@ Android ではすべてのエンジンを使えます。Linux、Windows、macOS 
 
 ```sh
 ./tools/get-cores.sh android     # or linux, linux-arm64, windows, windows-arm64, macos-arm64, macos-x86_64
-./gradlew :app:assembleRelease   # four APKs, one per ABI
+./gradlew :app:assembleRelease   # ARM64 only (arm64-v8a split)
 ./gradlew :desktop:packageDeb    # or packageRpm, packageMsi, packageDmg
 ```
 

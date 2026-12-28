@@ -149,6 +149,30 @@ object IosVpn {
             e.engine,
         )
         is CrossChainUdpUnsupportedException -> getString(Res.string.crosschain_udp_unsupported, e.protocol, e.carrier)
+        is dev.cluvex.zedsecure.domain.config.ChainValidationException -> when (e.problem.kind) {
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.Cycle ->
+                getString(Res.string.chain_problem_cycle, e.problem.detail)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.DuplicateHop ->
+                getString(Res.string.chain_problem_duplicate, e.problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.SameEndpoint ->
+                getString(Res.string.chain_problem_same_endpoint, e.problem.hop, e.problem.other)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.SameProfile ->
+                getString(Res.string.chain_problem_same_profile, e.problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.TooFewMembers ->
+                getString(Res.string.chain_problem_too_few, e.problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.MemberNotUsable ->
+                getString(Res.string.chain_problem_member_unusable, e.problem.hop, e.problem.detail)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.ServerlessNotFirst ->
+                getString(Res.string.chain_problem_serverless_not_first, e.problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.MultipleServerless ->
+                getString(Res.string.chain_problem_multiple_serverless, e.problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.UdpAfterTcp ->
+                getString(Res.string.chain_udp_hop_unsupported, e.problem.hop, e.problem.other)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.FirefoxPort ->
+                getString(Res.string.chain_problem_firefox_port, e.problem.hop, e.problem.detail)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.NestedCrossChain ->
+                getString(Res.string.chain_problem_nested_cross, e.problem.hop)
+        }
         is UdpHopUnsupportedException -> getString(Res.string.chain_udp_hop_unsupported, e.member, e.previous)
         is ServerlessHopException -> getString(
             when (e.reason) {

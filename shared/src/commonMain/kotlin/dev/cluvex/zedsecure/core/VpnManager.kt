@@ -23,6 +23,15 @@ object VpnManager {
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
 
+    /**
+     * Serialises every status transition. Callers run on the UI,
+     * tile, service and engine-callback threads at once: without
+     * this, two onStarting calls can mint the same sessionId, and
+     * an onMetrics copy taken just before a disconnect can land
+     * after it and resurrect Connected over Idle.
+     */
+    private val statusLock = dev.cluvex.zedsecure.platform.Guard()
+
     @Volatile
     var activeSocksPort: Int? = null
 
@@ -142,6 +151,7 @@ object VpnManager {
     const val EXTRA_ENGINE = "zed.engine"
 
     const val EXTRA_PROXY_ONLY = "zed.proxyOnly"
+    const val EXTRA_CHAIN = "zed.chain"
     const val CMD_START = "start"
     const val CMD_STOP = "stop"
 
@@ -175,66 +185,81 @@ object VpnManager {
     const val KIND_FIREFOX = "firefox"
 
     fun onStarting(remark: String) {
-        activeSocksPort = null
-        selfInTunnel = false
-        trafficHeld = false
-        _status.value = Status(
-            state = ConnectionState.Connecting,
-            serverName = remark,
-            sessionId = _status.value.sessionId + 1,
-        )
+        statusLock.locked {
+            activeSocksPort = null
+            selfInTunnel = false
+            trafficHeld = false
+            _status.value = Status(
+                state = ConnectionState.Connecting,
+                serverName = remark,
+                sessionId = _status.value.sessionId + 1,
+            )
+        }
     }
 
-    fun onStopping(): Boolean {
-        if (_status.value.state == ConnectionState.Idle) return false
-        _status.value = _status.value.copy(state = ConnectionState.Disconnecting)
-        return true
+    fun onStopping(): Boolean = statusLock.locked {
+        if (_status.value.state == ConnectionState.Idle) {
+            false
+        } else {
+            _status.value = _status.value.copy(state = ConnectionState.Disconnecting)
+            true
+        }
     }
 
     fun onConnected(remark: String?) {
-        // OpenConnect and platform IKEv2 carry this app in their
-        // TUN; other engines exclude it and expose SOCKS instead.
-        selfInTunnel = _activeKind.value == KIND_OPENCONNECT ||
-            _activeKind.value == KIND_IKEV2
-        trafficHeld = false
-        _status.value = _status.value.copy(
-            state = ConnectionState.Connected,
-            serverName = remark ?: _status.value.serverName,
-            error = null,
-        )
+        statusLock.locked {
+            // OpenConnect and platform IKEv2 carry this app in their
+            // TUN; other engines exclude it and expose SOCKS instead.
+            selfInTunnel = _activeKind.value == KIND_OPENCONNECT ||
+                _activeKind.value == KIND_IKEV2
+            trafficHeld = false
+            _status.value = _status.value.copy(
+                state = ConnectionState.Connected,
+                serverName = remark ?: _status.value.serverName,
+                error = null,
+            )
+        }
     }
 
     fun onMetrics(durationSeconds: Int, downBps: Long, upBps: Long, totalDown: Long, totalUp: Long) {
-        val s = _status.value
-        if (s.state != ConnectionState.Connected) return
-        _status.value = s.copy(
-            durationSeconds = durationSeconds,
-            downloadBps = downBps,
-            uploadBps = upBps,
-            totalDownload = totalDown,
-            totalUpload = totalUp,
-        )
+        statusLock.locked {
+            val s = _status.value
+            if (s.state == ConnectionState.Connected) {
+                _status.value = s.copy(
+                    durationSeconds = durationSeconds,
+                    downloadBps = downBps,
+                    uploadBps = upBps,
+                    totalDownload = totalDown,
+                    totalUpload = totalUp,
+                )
+            }
+        }
     }
 
     fun onError(reason: String) {
-        _status.value = Status(
-            state = ConnectionState.Error,
-            error = reason,
-            sessionId = _status.value.sessionId,
-        )
+        statusLock.locked {
+            _status.value = Status(
+                state = ConnectionState.Error,
+                error = reason,
+                sessionId = _status.value.sessionId,
+            )
+        }
     }
 
     fun onDisconnected(keepError: Boolean = false) {
-        activeSocksPort = null
-        selfInTunnel = false
-        trafficHeld = false
-        _activeKind.value = null
-        val previous = _status.value
-        if (keepError && previous.state == ConnectionState.Error) return
-        _status.value = Status(
-            state = ConnectionState.Idle,
-            serverName = previous.serverName,
-            sessionId = previous.sessionId,
-        )
+        statusLock.locked {
+            activeSocksPort = null
+            selfInTunnel = false
+            trafficHeld = false
+            _activeKind.value = null
+            val previous = _status.value
+            if (!(keepError && previous.state == ConnectionState.Error)) {
+                _status.value = Status(
+                    state = ConnectionState.Idle,
+                    serverName = previous.serverName,
+                    sessionId = previous.sessionId,
+                )
+            }
+        }
     }
 }

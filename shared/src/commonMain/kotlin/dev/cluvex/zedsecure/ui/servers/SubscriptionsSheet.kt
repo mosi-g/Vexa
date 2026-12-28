@@ -181,6 +181,14 @@ fun SubscriptionsPanel(
             keyboardActions = KeyboardActions(onDone = { add() }),
             modifier = Modifier.fillMaxWidth(),
         )
+        if (url.trim().startsWith("http://", ignoreCase = true)) {
+            Text(
+                stringResource(Res.string.subscription_http_warning_title) + ": " +
+                    stringResource(Res.string.subscription_http_warning_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         UserAgentPicker(userAgent) { userAgent = it }
         if (noir) {
             dev.cluvex.zedsecure.ui.noir.NoirButton(

@@ -101,9 +101,20 @@ android {
     sourceSets.getByName("main").assets.directories.add(file("geo").path)
 
     val buildingBundle = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
+
+    // Instrumentation tests on CI run on an x86_64 emulator, which cannot
+    // install the arm64-v8a split APK (INSTALL_FAILED_NO_MATCHING_ABIS).
+    // -Pvexa.emulatorTest=true builds a test-only universal APK with no
+    // native libraries packaged: the Kotlin/Compose UI under test loads
+    // every engine .so lazily on connect, never at launch, so the smoke
+    // tests exercise the real UI. This must never be used for a build
+    // anyone installs for actual use — it has no VPN cores in it.
+    // See docs/BUILD.md ("Instrumentation tests and the arm64 APK").
+    val emulatorTestBuild = providers.gradleProperty("vexa.emulatorTest").orNull == "true"
+
     splits {
         abi {
-            isEnable = !buildingBundle
+            isEnable = !buildingBundle && !emulatorTestBuild
             reset()
             include("arm64-v8a")
             isUniversalApk = false
@@ -117,6 +128,9 @@ android {
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += "**/*.so"
+            if (emulatorTestBuild) {
+                excludes += "**/*.so"
+            }
         }
     }
 }

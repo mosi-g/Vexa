@@ -3,7 +3,6 @@ package dev.cluvex.zedsecure.ui.platform
 import android.annotation.SuppressLint
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -26,6 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -33,6 +35,27 @@ import org.json.JSONObject
 
 private const val FIREFOX_SIGN_IN_URL =
     "https://accounts.firefox.com/?context=fx_desktop_v3&service=sync&action=email"
+private const val FIREFOX_ORIGIN = "https://accounts.firefox.com"
+
+private fun isFirefoxAccountsPage(url: String?): Boolean {
+    val uri = runCatching { android.net.Uri.parse(url.orEmpty()) }.getOrNull()
+    return uri?.scheme?.lowercase() == "https" &&
+        uri.host?.lowercase() == "accounts.firefox.com" &&
+        (uri.port == -1 || uri.port == 443)
+}
+
+/**
+ * An FxA session token is hex (it is HKDF input downstream);
+ * accept only bounded even-length hex, never an arbitrary string
+ * a frame managed to push through the bridge.
+ */
+private fun validSessionToken(token: String): Boolean =
+    token.length in 32..128 && token.length % 2 == 0 &&
+        token.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
+private fun validEmail(email: String): Boolean =
+    email.length in 3..254 && '@' in email &&
+        email.none { it.isWhitespace() || it.code < 33 || it.code == 127 }
 
 /**
  * Mozilla sign-in in a WebView, ported from the standalone proof
@@ -40,7 +63,13 @@ private const val FIREFOX_SIGN_IN_URL =
  * WebChannel as CustomEvents, the detail may arrive as a string or
  * an object, every command with a messageId must be answered or
  * the page hangs after Sign in, and the session token is accepted
- * only while the page really is accounts.firefox.com. The dialog
+ * only while the page really is accounts.firefox.com. The bridge
+ * is an origin-restricted WebMessageListener (the object exists
+ * only in https://accounts.firefox.com frames, messages are taken
+ * only from that exact origin in the main frame); there is no
+ * addJavascriptInterface fallback, so a WebView too old for
+ * WebMessageListener (< 83) fails closed. Main-frame navigation
+ * is https-only. The dialog
  * is NOT closed on session capture: verification (email code /
  * confirmation link) finishes on the page while the caller polls.
  */
@@ -75,6 +104,11 @@ actual fun FirefoxSignInDialog(
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.databaseEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.mixedContentMode =
+                                WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            settings.safeBrowsingEnabled = true
                             settings.javaScriptCanOpenWindowsAutomatically = true
                             settings.setSupportMultipleWindows(true)
                             clearCache(true)
@@ -96,26 +130,76 @@ actual fun FirefoxSignInDialog(
                                 }
                             }
                             val self = this
-                            addJavascriptInterface(object {
-                                @JavascriptInterface
-                                fun onWebChannel(json: String) {
+                            if (WebViewFeature.isFeatureSupported(
+                                    WebViewFeature.WEB_MESSAGE_LISTENER,
+                                )
+                            ) {
+                                WebViewCompat.addWebMessageListener(
+                                    this,
+                                    "AndroidBridge",
+                                    setOf(FIREFOX_ORIGIN),
+                                ) { _, message: WebMessageCompat, sourceOrigin, isMainFrame, _ ->
+                                    // Exact origin + main frame only, on
+                                    // top of the origin rule that already
+                                    // keeps the bridge object out of every
+                                    // other frame (iframes included).
+                                    if (!isMainFrame) return@addWebMessageListener
+                                    val originOk =
+                                        sourceOrigin.scheme?.lowercase() == "https" &&
+                                            sourceOrigin.host?.lowercase() ==
+                                                "accounts.firefox.com" &&
+                                            (sourceOrigin.port == -1 ||
+                                                sourceOrigin.port == 443)
+                                    val json = message.data
+                                    if (!originOk || json.isNullOrEmpty() ||
+                                        json.length > 65536
+                                    ) {
+                                        return@addWebMessageListener
+                                    }
                                     runCatching {
                                         val root = JSONObject(json)
-                                        val message = root.optJSONObject("message") ?: root
-                                        val command = message.optString("command")
-                                        val messageId = message.optString("messageId")
+                                        val msg = root.optJSONObject("message") ?: root
+                                        val command = msg.optString("command")
+                                        val messageId = msg.optString("messageId")
+                                        // Only well-formed WebChannel
+                                        // identifiers are answered; the
+                                        // reply is built as JSON and
+                                        // quoted, never interpolated, so
+                                        // a crafted command/messageId
+                                        // cannot inject script into the
+                                        // page through the reply path.
+                                        val commandOk = command.length in 1..64 &&
+                                            command.all {
+                                                it.isLetterOrDigit() || it == ':' ||
+                                                    it == '_' || it == '-'
+                                            }
+                                        val messageIdOk = messageId.length in 1..128 &&
+                                            messageId.all {
+                                                it.isLetterOrDigit() || it == '.' ||
+                                                    it == '_' || it == '-'
+                                            }
                                         // Two-way contract: answer every
                                         // command or the page waits forever.
-                                        if (messageId.isNotEmpty()) {
+                                        if (commandOk && messageIdOk) {
                                             val data = if (command == "fxaccounts:fxa_status") {
-                                                "{\"capabilities\":{},\"signedInUser\":null}"
+                                                JSONObject()
+                                                    .put("capabilities", JSONObject())
+                                                    .put("signedInUser", JSONObject.NULL)
                                             } else {
-                                                "{\"ok\":true}"
+                                                JSONObject().put("ok", true)
                                             }
-                                            val reply = "{\"id\":\"account_updates\"," +
-                                                "\"message\":{\"command\":\"$command\"," +
-                                                "\"messageId\":\"$messageId\",\"data\":$data}}"
-                                            val js = "(function(){var d=$reply;" +
+                                            val reply = JSONObject()
+                                                .put("id", "account_updates")
+                                                .put(
+                                                    "message",
+                                                    JSONObject()
+                                                        .put("command", command)
+                                                        .put("messageId", messageId)
+                                                        .put("data", data),
+                                                )
+                                                .toString()
+                                            val js = "(function(){var d=JSON.parse(" +
+                                                JSONObject.quote(reply) + ");" +
                                                 "window.dispatchEvent(new CustomEvent(" +
                                                 "'WebChannelMessageToContent',{detail:d}));" +
                                                 "document.dispatchEvent(new CustomEvent(" +
@@ -123,16 +207,14 @@ actual fun FirefoxSignInDialog(
                                             self.post { self.evaluateJavascript(js, null) }
                                         }
                                         if (command == "fxaccounts:login") {
-                                            val data = message.optJSONObject("data") ?: return
+                                            val data = msg.optJSONObject("data")
+                                                ?: return@runCatching
                                             val token = data.optString("sessionToken")
-                                            if (token.isNotEmpty()) {
+                                            if (validSessionToken(token)) {
                                                 val email = data.optString("email")
-                                                    .ifEmpty { null }
+                                                    .takeIf { validEmail(it) }
                                                 self.post {
-                                                    if (self.url?.startsWith(
-                                                            "https://accounts.firefox.com/",
-                                                        ) == true
-                                                    ) {
+                                                    if (isFirefoxAccountsPage(self.url)) {
                                                         status = capturedText
                                                         onSession(token, email)
                                                     }
@@ -141,14 +223,15 @@ actual fun FirefoxSignInDialog(
                                         }
                                     }
                                 }
-                            }, "AndroidBridge")
+                            }
                             val hookJs = """
                                 (function() {
                                   if (window.__bridgeInstalled) return;
+                                  if (location.origin !== 'https://accounts.firefox.com') return;
                                   window.__bridgeInstalled = true;
                                   var __onChannel = function(e) {
                                     try { var d = e.detail;
-                                      AndroidBridge.onWebChannel(typeof d === 'string' ? d : JSON.stringify(d)); } catch (err) {}
+                                      AndroidBridge.postMessage(typeof d === 'string' ? d : JSON.stringify(d)); } catch (err) {}
                                   };
                                   window.addEventListener('WebChannelMessageToChrome', __onChannel);
                                   document.addEventListener('WebChannelMessageToChrome', __onChannel);
@@ -164,6 +247,20 @@ actual fun FirefoxSignInDialog(
                                 })();
                                 """.trimIndent()
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    // https main-frame navigation only:
+                                    // no cleartext downgrade and no
+                                    // javascript:/data:/file: pages in a
+                                    // sign-in dialog. (Host is not pinned
+                                    // so Mozilla's own redirects / SSO
+                                    // providers keep working; the bridge
+                                    // stays origin-locked regardless.)
+                                    return request?.url?.scheme?.lowercase() != "https"
+                                }
+
                                 override fun onReceivedError(
                                     view: WebView,
                                     request: WebResourceRequest,
@@ -192,12 +289,16 @@ actual fun FirefoxSignInDialog(
                                     favicon: android.graphics.Bitmap?,
                                 ) {
                                     status = loadingText
-                                    view.evaluateJavascript(hookJs, null)
+                                    if (isFirefoxAccountsPage(url)) {
+                                        view.evaluateJavascript(hookJs, null)
+                                    }
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String) {
                                     status = readyText
-                                    view.evaluateJavascript(hookJs, null)
+                                    if (isFirefoxAccountsPage(url)) {
+                                        view.evaluateJavascript(hookJs, null)
+                                    }
                                 }
                             }
                             loadUrl(FIREFOX_SIGN_IN_URL)

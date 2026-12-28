@@ -111,25 +111,10 @@ private fun localGuesses(platform: dev.cluvex.zedsecure.ui.platform.Platform): L
 }
 
 @Composable
-private fun rememberRegionGuesses(): List<RegionGuess> {
+private fun rememberRegionGuesses(enabled: Boolean): List<RegionGuess> {
     val platform = dev.cluvex.zedsecure.ui.platform.LocalPlatform.current
-    var guesses by remember { mutableStateOf(localGuesses(platform)) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        val viaVpn = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            dev.cluvex.zedsecure.core.VpnManager.deviceVpnActive()
-        }
-        if (viaVpn) return@LaunchedEffect
-        val info = kotlinx.coroutines.withTimeoutOrNull(NETWORK_LOOKUP_MS) {
-            runCatching { dev.cluvex.zedsecure.data.net.NetworkInfoRepository().fetchInfo(force = true) }.getOrNull()
-        } ?: return@LaunchedEffect
-        if (info.underVpn) return@LaunchedEffect
-        val code = info.countryCode?.trim()?.uppercase()?.takeIf { it.length == 2 } ?: return@LaunchedEffect
-        guesses = guesses + RegionGuess(code, RegionSource.Network)
-    }
-    return guesses
+    return remember(platform, enabled) { if (enabled) localGuesses(platform) else emptyList() }
 }
-
-private const val NETWORK_LOOKUP_MS = 8_000L
 
 /**
  * First-run setup in the Vexa Liquid Glass look: dark aurora wallpaper,
@@ -148,7 +133,8 @@ fun OnboardingFlow(
     var step by rememberSaveable { mutableIntStateOf(0) }
     var region by rememberSaveable { mutableStateOf(settings.regionCode) }
     var picked by rememberSaveable { mutableStateOf(settings.regionCode.isNotBlank()) }
-    val guesses = rememberRegionGuesses()
+    // Auto-geolocation off: no SIM/network/language region guess.
+    val guesses = rememberRegionGuesses(settings.autoGeolocation)
     val best = guesses.minByOrNull { it.source.ordinal }
     androidx.compose.runtime.LaunchedEffect(best) {
         if (!picked && best != null) region = best.code

@@ -5,7 +5,9 @@ import dev.cluvex.zedsecure.R
 import dev.cluvex.zedsecure.core.AppLog as Log
 import java.io.File
 
-class AetherController(private val context: Context) {
+class AetherController(context: Context) {
+    // Application context only, never the service/activity one.
+    private val context: Context = context.applicationContext
     val directory: File = File(context.filesDir, "aether").apply { mkdirs() }
     val configPath: String = File(directory, "aether.toml").absolutePath
 

@@ -435,7 +435,9 @@ private fun ConnectionCard(
     LaunchedEffect(testing, info.ipv4, info.pingMs) {
         if (!testing && live && (info.ipv4 != null || info.pingMs != null)) updatedAt = currentTimeMillis()
     }
-    LaunchedEffect(live) {
+    // WhileStarted: the 30s "updated … ago" tick only matters
+    // while the card is on screen; don't wake for it in background.
+    dev.cluvex.zedsecure.ui.components.WhileStarted(live) {
         if (!live) updatedAt = 0L
         while (live) {
             now = currentTimeMillis()

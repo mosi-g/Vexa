@@ -76,6 +76,7 @@ kotlin {
                 implementation(libs.androidx.compose.material3)
 
                 implementation(libs.androidx.activity.compose)
+                implementation(libs.androidx.webkit)
             }
         }
         getByName("desktopMain") {

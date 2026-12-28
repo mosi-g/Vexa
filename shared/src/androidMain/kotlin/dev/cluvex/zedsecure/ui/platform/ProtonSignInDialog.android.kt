@@ -23,12 +23,58 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 
 private const val COOKIE_URL = "https://account.protonvpn.com/api/"
+private const val VERIFY_ORIGIN = "https://verify.proton.me"
 
-private fun sessionCookies(): String? =
-    CookieManager.getInstance().getCookie(COOKIE_URL)
-        ?.takeIf { it.contains("AUTH-") }
+private fun isProtonHttps(uri: android.net.Uri?): Boolean {
+    if (uri?.scheme?.lowercase() != "https") return false
+    val host = uri.host?.lowercase().orEmpty()
+    return host == "proton.me" || host.endsWith(".proton.me") ||
+        host == "protonvpn.com" || host.endsWith(".protonvpn.com")
+}
+
+/**
+ * The session cookie header, only if it really carries a well-formed
+ * `AUTH-<uid>=<value>` pair. The header is forwarded to the account
+ * API as-is, so reject anything with control/non-ASCII characters
+ * (header smuggling) or a malformed uid/value instead of trusting
+ * a substring match.
+ */
+private fun sessionCookies(): String? {
+    val raw = CookieManager.getInstance().getCookie(COOKIE_URL) ?: return null
+    if (raw.length > 8192 || raw.any { it.code !in 32..126 }) return null
+    val ok = raw.split(';').any { part ->
+        val kv = part.trim()
+        val eq = kv.indexOf('=')
+        if (eq <= 0) return@any false
+        val name = kv.substring(0, eq)
+        val value = kv.substring(eq + 1)
+        name.startsWith("AUTH-") &&
+            name.removePrefix("AUTH-").let { uid ->
+                uid.length in 8..128 && uid.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+            } &&
+            value.length in 16..2048 &&
+            value.all { it.code in 33..126 && it != ';' && it != ',' }
+    }
+    return raw.takeIf { ok }
+}
+
+/**
+ * A verification token is forwarded as an HTTP header value, so it
+ * must be bounded printable ASCII with no whitespace/control
+ * characters; the type is a short identifier (`captcha`, …).
+ * Anything else is rejected, never sanitised into acceptance.
+ */
+private fun validVerifyToken(token: String, type: String): Boolean =
+    token.length in 8..4096 &&
+        token.all { it.code in 33..126 && it != '"' && it != '\'' && it != ';' && it != ',' } &&
+        type.length in 1..32 &&
+        type.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
 /**
  * Proton's own sign-in page in a WebView, kept on Proton hosts. The
@@ -79,12 +125,7 @@ actual fun ProtonSignInDialog(
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
                                     request: WebResourceRequest?,
-                                ): Boolean {
-                                    val host = request?.url?.host?.lowercase().orEmpty()
-                                    val proton = host == "proton.me" || host.endsWith(".proton.me") ||
-                                        host == "protonvpn.com" || host.endsWith(".protonvpn.com")
-                                    return !proton
-                                }
+                                ): Boolean = !isProtonHttps(request?.url)
 
                                 override fun onPageFinished(view: WebView?, visitedUrl: String?) {
                                     val uri = runCatching {
@@ -92,10 +133,12 @@ actual fun ProtonSignInDialog(
                                     }.getOrNull()
                                     val path = uri?.path?.lowercase().orEmpty()
                                     // Signed-in account area (not a login step).
-                                    // Host and path are checked separately so a
-                                    // look-alike host or a query string cannot
-                                    // fake the account page.
-                                    if (uri?.host?.lowercase() == "account.protonvpn.com" &&
+                                    // Scheme, host and path are checked
+                                    // separately so a look-alike host, a
+                                    // cleartext downgrade or a query string
+                                    // cannot fake the account page.
+                                    if (uri?.scheme?.lowercase() == "https" &&
+                                        uri.host?.lowercase() == "account.protonvpn.com" &&
                                         "/login" !in path && "/signup" !in path &&
                                         "/reset" !in path && "/authorize" !in path &&
                                         "/verify" !in path && "/recovery" !in path
@@ -126,11 +169,20 @@ actual fun ProtonSignInDialog(
 
 /**
  * Official verify.proton.me check in a WebView, locked to Proton
- * hosts. A small listener forwards the page's own success message
- * (and the embedded captcha frame's) to the app; nothing is solved
- * automatically, the user does the check.
+ * hosts over https. The result reaches the app only through an
+ * origin-restricted [WebViewCompat.addWebMessageListener]: the
+ * bridge object exists solely in frames whose origin is
+ * https://verify.proton.me, and a message is accepted only from
+ * that exact origin in the main frame. The injected listener in
+ * turn forwards a page `postMessage` only when `event.origin` is
+ * a Proton https origin and `event.source` is the page itself
+ * (success message) or one of its direct child frames (embedded
+ * captcha frame). No `addJavascriptInterface` fallback: on a
+ * WebView too old for WebMessageListener (< 83) the check fails
+ * closed instead of exposing an origin-less bridge to every frame.
+ * Nothing is solved automatically, the user does the check.
  */
-@SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 actual fun ProtonVerifyDialog(
     challenge: String,
@@ -145,7 +197,11 @@ actual fun ProtonVerifyDialog(
     val url = remember(challenge, methods) {
         "https://verify.proton.me?embed=true&token=" +
             java.net.URLEncoder.encode(challenge, "UTF-8") +
-            "&methods=" + methods.joinToString(",") + "&theme=2&vpn=true"
+            // Method names come from the API response; only plain
+            // identifiers may reach the URL, never raw separators.
+            "&methods=" + methods.filter { m ->
+                m.length in 1..32 && m.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+            }.joinToString(",") + "&theme=2&vpn=true"
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -166,44 +222,90 @@ actual fun ProtonVerifyDialog(
                                 android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.safeBrowsingEnabled = true
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            addJavascriptInterface(
-                                object {
-                                    @android.webkit.JavascriptInterface
-                                    fun solved(token: String, type: String) {
-                                        post {
-                                            if (!reported && token.isNotBlank()) {
-                                                reported = true
-                                                onSolved(token, type.ifBlank { "captcha" })
-                                            }
-                                        }
+                            if (WebViewFeature.isFeatureSupported(
+                                    WebViewFeature.WEB_MESSAGE_LISTENER,
+                                )
+                            ) {
+                                WebViewCompat.addWebMessageListener(
+                                    this,
+                                    "ZedVerify",
+                                    setOf(VERIFY_ORIGIN),
+                                ) { _, message: WebMessageCompat, sourceOrigin, isMainFrame, _ ->
+                                    // Defence in depth on top of the origin
+                                    // rule: exact origin, main frame only,
+                                    // string payload of bounded size, then
+                                    // token/type shape validation.
+                                    if (!isMainFrame || reported) return@addWebMessageListener
+                                    val originOk =
+                                        sourceOrigin.scheme?.lowercase() == "https" &&
+                                            sourceOrigin.host?.lowercase() == "verify.proton.me" &&
+                                            (sourceOrigin.port == -1 || sourceOrigin.port == 443)
+                                    val data = message.data
+                                    if (!originOk || data.isNullOrEmpty() || data.length > 8192) {
+                                        return@addWebMessageListener
                                     }
-                                },
-                                "ZedVerify",
-                            )
+                                    val parsed = runCatching { JSONObject(data) }.getOrNull()
+                                        ?: return@addWebMessageListener
+                                    val token = parsed.optString("token")
+                                    val type = parsed.optString("type").ifBlank { "captcha" }
+                                    if (!validVerifyToken(token, type)) {
+                                        return@addWebMessageListener
+                                    }
+                                    reported = true
+                                    onSolved(token, type)
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
                                     request: WebResourceRequest?,
-                                ): Boolean {
-                                    val host = request?.url?.host?.lowercase().orEmpty()
-                                    val proton = host == "proton.me" || host.endsWith(".proton.me") ||
-                                        host == "protonvpn.com" || host.endsWith(".protonvpn.com")
-                                    return !proton
-                                }
+                                ): Boolean = !isProtonHttps(request?.url)
 
                                 override fun onPageFinished(view: WebView?, visitedUrl: String?) {
+                                    // Inject only into the verify page
+                                    // itself, never into another Proton
+                                    // page the flow may pass through.
+                                    val uri = runCatching {
+                                        android.net.Uri.parse(visitedUrl.orEmpty())
+                                    }.getOrNull()
+                                    if (uri?.scheme?.lowercase() != "https" ||
+                                        uri.host?.lowercase() != "verify.proton.me"
+                                    ) {
+                                        return
+                                    }
                                     view?.evaluateJavascript(
                                         """
                                         (function(){
                                           if (window.__zedVerify) return; window.__zedVerify = true;
+                                          function protonOrigin(o){
+                                            return o === 'https://verify.proton.me' ||
+                                              /^https:\/\/[a-z0-9-]+\.proton\.me${'$'}/.test(o);
+                                          }
                                           window.addEventListener('message', function(e){
                                             try {
+                                              if (!protonOrigin(e.origin)) return;
+                                              var fromSelf = e.source === window;
+                                              if (!fromSelf) {
+                                                var child = false;
+                                                for (var i = 0; i < window.frames.length; i++) {
+                                                  if (window.frames[i] === e.source) { child = true; break; }
+                                                }
+                                                if (!child) return;
+                                              }
                                               var d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-                                              if (!d) return;
-                                              if (d.type === 'HUMAN_VERIFICATION_SUCCESS' && d.payload && d.payload.token) {
-                                                ZedVerify.solved(d.payload.token, d.payload.type || 'captcha');
-                                              } else if (d.type === 'pm_captcha' && d.token) {
-                                                ZedVerify.solved(d.token, 'captcha');
+                                              if (!d || typeof d !== 'object') return;
+                                              if (d.type === 'HUMAN_VERIFICATION_SUCCESS' && fromSelf &&
+                                                  e.origin === 'https://verify.proton.me' &&
+                                                  d.payload && typeof d.payload.token === 'string') {
+                                                ZedVerify.postMessage(JSON.stringify({
+                                                  token: d.payload.token,
+                                                  type: typeof d.payload.type === 'string' ? d.payload.type : 'captcha'
+                                                }));
+                                              } else if (d.type === 'pm_captcha' &&
+                                                  typeof d.token === 'string') {
+                                                ZedVerify.postMessage(JSON.stringify({
+                                                  token: d.token, type: 'captcha'
+                                                }));
                                               }
                                             } catch (err) {}
                                           });

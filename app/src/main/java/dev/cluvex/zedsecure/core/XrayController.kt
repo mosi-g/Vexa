@@ -103,6 +103,11 @@ object XrayController {
     val isRunning: Boolean
         get() = controller?.isRunning ?: false
 
+    // Synchronised with stop(): one core, one owner. Two racing
+    // starts (UI + tile, reconnect + manual) must serialise here
+    // instead of interleaving stopLoop/startLoop on the same
+    // controller, and a stop must not land mid-start.
+    @Synchronized
     fun start(configJson: String): Boolean {
         val c = ready() ?: return false
         if (c.isRunning) stopQuietly(c)
@@ -117,6 +122,7 @@ object XrayController {
         }
     }
 
+    @Synchronized
     fun stop() {
         controller?.takeIf { runCatching { it.isRunning }.getOrDefault(false) }?.let { stopQuietly(it) }
     }

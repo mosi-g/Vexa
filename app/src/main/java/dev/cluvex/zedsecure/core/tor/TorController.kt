@@ -7,7 +7,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 class TorController(
-    private val context: Context,
+    context: Context,
     private val settings: AppSettings,
     private val onBootstrapped: () -> Unit,
     private val onStopped: (String?) -> Unit,
@@ -18,6 +18,11 @@ class TorController(
 
     val socksPort: Int = TorConfigBuilder.SOCKS_PORT,
 ) {
+    // Application context only: retaining the service/activity
+    // context would keep it alive as long as this controller is
+    // referenced.
+    private val context: Context = context.applicationContext
+
     private val active = AtomicBoolean(false)
     private var process: Process? = null
     private var reader: Thread? = null
@@ -89,9 +94,24 @@ class TorController(
 
     fun stop() {
         active.set(false)
-        runCatching { process?.destroy() }
+        val running = process
         process = null
         reader = null
+        if (running == null) return
+        runCatching { running.destroy() }
+        // Escalate like the other process controllers: a tor that
+        // ignores SIGTERM must not linger as an orphan holding the
+        // SOCKS port (and battery) after disconnect. On a daemon
+        // thread so stop() never blocks its caller (it can run on
+        // the main thread during a restart).
+        Thread({
+            runCatching {
+                if (!running.waitFor(STOP_GRACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    running.destroyForcibly()
+                    running.waitFor(STOP_GRACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }
+            }
+        }, "tor-reaper").apply { isDaemon = true }.start()
     }
 
     private fun extractAsset(name: String, destDir: File) {
@@ -104,6 +124,8 @@ class TorController(
 
     private companion object {
         const val TAG = "Tor"
+
+        const val STOP_GRACE_MS = 2_000L
 
         val BOOTSTRAP_PCT = Regex("""Bootstrapped (\d{1,3})%""")
 

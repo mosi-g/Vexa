@@ -95,12 +95,9 @@ fetch() {
   dir="$CACHE/$repo/$tag"
   base="https://github.com/$repo/releases/download/$tag"
   mkdir -p "$dir"
-  if [ ! -s "$dir/SHA256SUMS" ]; then
-    curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/SHA256SUMS" ||
-      curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/SHA256SUMS.txt"
-  fi
-  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$dir/SHA256SUMS")
-  [ -n "$want" ] || { echo "$asset is not in $repo $tag" >&2; exit 1; }
+  # Expected hashes are committed in this repository, never taken from the release.
+  want=$(awk -v k="$repo/$tag/$asset" '$2 == k { print $1 }' "$ROOT/tools/cores.sha256" 2>/dev/null) || want=""
+  [ -n "$want" ] || { echo "no pinned hash for $repo/$tag/$asset: run tools/pin-cores.sh" >&2; exit 1; }
   if [ ! -s "$dir/$asset" ] || [ "$(digest "$dir/$asset")" != "$want" ]; then
     curl -fsSL --retry 3 -o "$dir/$asset" "$base/$asset"
     [ "$(digest "$dir/$asset")" = "$want" ] || { echo "$asset from $repo $tag does not match its checksum" >&2; exit 1; }

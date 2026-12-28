@@ -524,12 +524,17 @@ fun ServersScreen(
     val crossCarriers = servers.filter { it.canCarryChain && !it.isCrossChain }
     val crossExits = servers.filter { it.canDialThroughProxy && !it.isCrossChain }
 
-    val udpMismatchTemplate = stringResource(Res.string.crosschain_udp_unsupported)
-    val crossPairError: (VpnProfile, VpnProfile) -> String? = { inner, outer ->
-        repository.udpMismatch(inner, outer)?.let {
-            udpMismatchTemplate.replace("%1\$s", it.protocol).replace("%2\$s", it.carrier)
+    val crossPairProblem: (VpnProfile, VpnProfile) -> dev.cluvex.zedsecure.domain.config.ChainProblem? =
+        { inner, outer ->
+            dev.cluvex.zedsecure.domain.config.ChainValidation.validateCrossChain(
+                inner, outer, profiles.associateBy { it.id },
+            ) ?: repository.udpMismatch(inner, outer)?.let {
+                dev.cluvex.zedsecure.domain.config.ChainProblem(
+                    dev.cluvex.zedsecure.domain.config.ChainProblemKind.UdpAfterTcp,
+                    hop = it.protocol, other = it.carrier,
+                )
+            }
         }
-    }
 
     val activeGroupIndex: () -> Int = {
         val active = when {
@@ -2132,8 +2137,9 @@ fun ServersScreen(
             onDismiss = { showProxyChain = false },
             onSave = { name, memberIds ->
                 showProxyChain = false
-                repository.addProxyChain(memberIds, name)
-                onServerActivated()
+                runCatching { repository.addProxyChain(memberIds, name) }
+                    .onSuccess { onServerActivated() }
+                    .onFailure { platform.toast(it.message ?: name) }
             },
         )
     }
@@ -2142,12 +2148,13 @@ fun ServersScreen(
         CrossChainSheet(
             exits = crossExits,
             carriers = crossCarriers,
-            pairError = crossPairError,
+            pairProblem = crossPairProblem,
             onDismiss = { showCrossChain = false },
             onSave = { name, innerId, outerId ->
                 showCrossChain = false
-                repository.addCrossChain(innerId = innerId, outerId = outerId, name = name)
-                onServerActivated()
+                runCatching { repository.addCrossChain(innerId = innerId, outerId = outerId, name = name) }
+                    .onSuccess { onServerActivated() }
+                    .onFailure { platform.toast(it.message ?: name) }
             },
         )
     }
@@ -2637,8 +2644,9 @@ fun ServersScreen(
                     initialMemberIds = target.proxyChainSettings().orEmpty(),
                     onDismiss = { editTarget = null },
                     onSave = { name, memberIds ->
-                        repository.addProxyChain(memberIds, name, id = target.id)
-                        toastRes(Res.string.saved)
+                        runCatching { repository.addProxyChain(memberIds, name, id = target.id) }
+                            .onSuccess { toastRes(Res.string.saved) }
+                            .onFailure { platform.toast(it.message ?: name) }
                         editTarget = null
                     },
                 )
@@ -2648,14 +2656,15 @@ fun ServersScreen(
                 CrossChainSheet(
                     exits = crossExits,
                     carriers = crossCarriers,
-                    pairError = crossPairError,
+                    pairProblem = crossPairProblem,
                     initialName = target.name,
                     initialInnerId = inId,
                     initialOuterId = outId,
                     onDismiss = { editTarget = null },
                     onSave = { name, innerId, outerId ->
-                        repository.addCrossChain(innerId, outerId, name, id = target.id)
-                        toastRes(Res.string.saved)
+                        runCatching { repository.addCrossChain(innerId, outerId, name, id = target.id) }
+                            .onSuccess { toastRes(Res.string.saved) }
+                            .onFailure { platform.toast(it.message ?: name) }
                         editTarget = null
                     },
                 )

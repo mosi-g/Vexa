@@ -291,11 +291,17 @@ class MasterDnsController(
                         }
                         pos = logFile.length()
                     }
-                    Thread.sleep(700)
+                    // Fast while bootstrapping (scan/session state
+                    // is tracked from these lines); once ready the
+                    // tail only feeds the log sheet, so poll slower
+                    // instead of waking ~1.4x/s for the whole session.
+                    Thread.sleep(if (ready) LOG_TAIL_READY_MS else LOG_TAIL_BOOT_MS)
                 } catch (_: InterruptedException) {
                     return@Thread
                 } catch (_: Exception) {
-                    try { Thread.sleep(700) } catch (_: InterruptedException) { return@Thread }
+                    try {
+                        Thread.sleep(if (ready) LOG_TAIL_READY_MS else LOG_TAIL_BOOT_MS)
+                    } catch (_: InterruptedException) { return@Thread }
                 }
             }
         }.apply { isDaemon = true; start() }
@@ -392,5 +398,9 @@ class MasterDnsController(
         const val PRESCREEN_KEEP = 32
 
         const val PROBE_CACHE_MS = 5_000L
+
+        const val LOG_TAIL_BOOT_MS = 700L
+
+        const val LOG_TAIL_READY_MS = 3_000L
     }
 }

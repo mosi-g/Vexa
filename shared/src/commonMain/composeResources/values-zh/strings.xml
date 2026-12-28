@@ -2113,4 +2113,7 @@
     <string name="aether_problem_ech_domain">ECH 域名必须是域名，如 cloudflare-ech.com</string>
     <string name="aether_problem_final_mask">finalmask 必须是 JSON 对象</string>
     <string name="aether_problem_command">命令没有参数</string>
+    <string name="lan_open_title">无需密码即可共享？</string>
+    <string name="lan_open_message">此网络中的任何人都可以使用您的连接。</string>
+    <string name="lan_open_confirm">仍然共享</string>
 </resources>

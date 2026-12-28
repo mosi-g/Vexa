@@ -60,8 +60,17 @@ fun OpenConnectSsoDialog() {
                                     v: WebView?,
                                     req: WebResourceRequest?,
                                 ): Boolean {
-                                    req?.url?.toString()?.let { report(it) }
-                                    return false
+                                    val target = req?.url ?: return true
+                                    // Report first so the native side sees
+                                    // where the flow tried to go, then
+                                    // allow https only: the gateway URL is
+                                    // https-forced in the profile, and a
+                                    // cleartext or javascript:/data:/file:
+                                    // step must not run in a credential
+                                    // dialog. Host is not pinned — the
+                                    // gateway/IdP is user-chosen by design.
+                                    report(target.toString())
+                                    return target.scheme?.lowercase() != "https"
                                 }
                             }
                             loadUrl(loginUri)
@@ -82,7 +91,11 @@ fun OpenConnectSsoDialog() {
 }
 
 private fun report(url: String) {
+    // Bounded hand-off to native code: an IdP page must not be able
+    // to push an unbounded URL/cookie set across the bridge.
+    if (url.length > 8192) return
     val cookie = CookieManager.getInstance().getCookie(url).orEmpty()
+    if (cookie.length > 65536) return
 
     val cookies = cookie.split(';')
         .mapNotNull { part ->
@@ -90,6 +103,11 @@ private fun report(url: String) {
             val eq = kv.indexOf('=')
             if (eq <= 0) null else kv.substring(0, eq) to kv.substring(eq + 1)
         }
+        .filter { (name, value) ->
+            name.length in 1..256 && value.length <= 8192 &&
+                name.none { it.code < 33 || it.code == 127 }
+        }
+        .take(128)
         .flatMap { listOf(it.first, it.second) }
         .toTypedArray()
     SsoBus.report(url, cookies, emptyArray())

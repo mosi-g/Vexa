@@ -2,6 +2,9 @@ name: check
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -23,3 +26,8 @@ jobs:
         run: bash tools/get-cores.sh android
       - name: Compile Android, desktop and the shared module, run shared unit tests
         run: ./gradlew --no-configuration-cache :app:compileReleaseSources :desktop:compileKotlin :shared:desktopTest
+      # Instrumentation tests only compile here; they run on an emulator in
+      # instrumentation.yml (the arm64 split APK cannot run on the x86_64
+      # CI emulator — see docs/BUILD.md).
+      - name: Compile instrumentation tests
+        run: ./gradlew --no-configuration-cache :app:compileDebugAndroidTestKotlin

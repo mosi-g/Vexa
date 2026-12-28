@@ -452,8 +452,8 @@ internal fun NoirCustomizeBoardDemo(board: NoirBoard, modifier: Modifier = Modif
     val words = remember { listOf("NOIR", "ZED ", "FLAP") }
     var index by remember { mutableIntStateOf(0) }
     val live = seen.on && m.animate
-    LaunchedEffect(live, m.speed) {
-        if (!live) return@LaunchedEffect
+    dev.cluvex.zedsecure.ui.components.WhileStarted(live, m.speed) {
+        if (!live) return@WhileStarted
         while (true) {
             delay(m.ms(2200).toLong().coerceAtLeast(600L))
             index = (index + 1) % words.size
@@ -570,8 +570,8 @@ internal fun NoirCustomizeRollingDemo(modifier: Modifier = Modifier) {
     val values = remember { listOf("128.4", "96.0", "312.7", "48.9") }
     var index by remember { mutableIntStateOf(0) }
     val live = seen.on && m.animate
-    LaunchedEffect(live) {
-        if (!live) return@LaunchedEffect
+    dev.cluvex.zedsecure.ui.components.WhileStarted(live) {
+        if (!live) return@WhileStarted
         while (true) {
             delay(1300L)
             index = (index + 1) % values.size

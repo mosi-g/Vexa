@@ -68,6 +68,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -134,10 +135,17 @@ fun DnsTunnelSheet(
         dohScope.launch {
             val done = mutableListOf<DohTestResult>()
             val lock = Mutex()
+            // Bounded: all presets (29) plus any custom lines used
+            // to probe at once. Leaving the sheet cancels dohScope,
+            // which cancels queued and running probes alike.
+            val permits = kotlinx.coroutines.sync.Semaphore(
+                dev.cluvex.zedsecure.core.ProbeLimits.SMALL_BATCH_CONCURRENCY,
+            )
+            try {
             withContext(Dispatchers.IO) {
                 targets.map { server ->
                     async {
-                        val result = probeDoh(server)
+                        val result = permits.withPermit { probeDoh(server) }
                         lock.withLock {
                             done += result
                             dohResults = done.sortedWith(
@@ -148,7 +156,9 @@ fun DnsTunnelSheet(
                     }
                 }.awaitAll()
             }
-            dohTesting = false
+            } finally {
+                dohTesting = false
+            }
         }
     }
 

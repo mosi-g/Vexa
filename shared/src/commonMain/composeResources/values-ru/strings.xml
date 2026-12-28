@@ -2113,4 +2113,7 @@
     <string name="aether_problem_ech_domain">Домен ECH — доменное имя, например cloudflare-ech.com</string>
     <string name="aether_problem_final_mask">finalmask должен быть объектом JSON</string>
     <string name="aether_problem_command">В команде нет аргументов</string>
+    <string name="lan_open_title">Открыть доступ без пароля?</string>
+    <string name="lan_open_message">Любой в этой сети сможет использовать ваше подключение.</string>
+    <string name="lan_open_confirm">Всё равно открыть</string>
 </resources>

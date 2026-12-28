@@ -59,10 +59,13 @@ fun ProxyChainSheet(
         initialMemberIds.count { !byId.containsKey(it) }
     }
 
-    val udpWarning = remember(selected.toList(), byId) {
-        selected.withIndex().firstOrNull { (i, id) ->
-            i > 0 && byId[id]?.needsUdpHop == true && byId[selected[i - 1]]?.carriesUdpHop == false
-        }?.let { (i, id) -> byId[id]?.name to byId[selected[i - 1]]?.name }
+    // Loops, repeated hops/endpoints, unusable members and UDP
+    // ordering are all rejected here with the hop named, before
+    // the chain is saved (the repository re-checks on save).
+    val chainProblem = remember(selected.toList(), byId) {
+        if (selected.size < 2) null
+        else dev.cluvex.zedsecure.domain.config.ChainValidation
+            .validateProxyChain(selected.toList(), byId)
     }
     val available = candidates.filter { it.id !in selected }.filterByChainQuery(query)
 
@@ -210,13 +213,9 @@ fun ProxyChainSheet(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                if (udpWarning != null) {
+                if (chainProblem != null) {
                     Text(
-                        stringResource(
-                            Res.string.proxychain_udp_hop_warning,
-                            udpWarning.first.orEmpty(),
-                            udpWarning.second.orEmpty(),
-                        ),
+                        chainProblemText(chainProblem),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -230,7 +229,7 @@ fun ProxyChainSheet(
                 }
                 Button(
                     onClick = { onSave(name.trim(), selected.toList()) },
-                    enabled = selected.size >= 2 && udpWarning == null,
+                    enabled = selected.size >= 2 && chainProblem == null,
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                 ) { Text(stringResource(Res.string.action_save), fontWeight = FontWeight.SemiBold) }

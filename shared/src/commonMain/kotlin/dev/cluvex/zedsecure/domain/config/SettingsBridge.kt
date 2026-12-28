@@ -39,8 +39,11 @@ fun AppSettings.toBuildOptions(
     ruleOutbounds = ruleOutbounds,
     ruleGroups = ruleGroups,
     ruleGroupTuning = autoSelectTuning(),
-    remoteDns = remoteDns,
-    directDns = directDns,
+    // Sanitized: garbage / cleartext DoH values from the settings
+    // fields (or a restored backup) fall back to known-good DoH
+    // instead of reaching the generated config verbatim.
+    remoteDns = DnsMtuValidation.sanitizeRemoteDns(remoteDns, "https://cloudflare-dns.com/dns-query"),
+    directDns = DnsMtuValidation.sanitizeRemoteDns(directDns, "https://dns.google/dns-query"),
     muxEnabled = muxEnabled,
     muxConcurrency = muxConcurrency,
     fragmentEnabled = fragmentEnabled,
@@ -68,7 +71,10 @@ val AppSettings.effectiveLocalProxyPort: Int
         ?: LocalPorts.XRAY_SOCKS
 
 fun AppSettings.engineRemoteDns(): String =
-    remoteDnsPrimary.trim().takeIf { remoteDnsMode == "custom" && it.isNotEmpty() } ?: XrayJsonBuilder.ENGINE_REMOTE_DNS
+    remoteDnsPrimary.trim()
+        .takeIf { remoteDnsMode == "custom" && it.isNotEmpty() }
+        ?.let { DnsMtuValidation.sanitizeRemoteDns(it, XrayJsonBuilder.ENGINE_REMOTE_DNS) }
+        ?: XrayJsonBuilder.ENGINE_REMOTE_DNS
 
 fun AppSettings.lanShare(): XrayJsonBuilder.LanShare? =
     if (!proxySharing) null
@@ -112,7 +118,9 @@ fun AppSettings.singBoxTuning(): SingBoxTuning = SingBoxTuning(
 fun AppSettings.singBoxDeviceOptions(): SingBoxConfigs.DeviceOptions = SingBoxConfigs.DeviceOptions(
     stack = singBoxTunStack.value,
     strictRoute = singBoxStrictRoute,
-    mtu = vpnMtu,
+    // Clamped: a restored/imported MTU outside the TUN range made
+    // the sing-box TUN fail to come up at all.
+    mtu = DnsMtuValidation.clampTunMtu(vpnMtu),
     storeCache = singBoxStoreCache,
     ntpServer = singBoxNtpServer.trim().takeIf { singBoxNtpEnabled } ?: "",
 )

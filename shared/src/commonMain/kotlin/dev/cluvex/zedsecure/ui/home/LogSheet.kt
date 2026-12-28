@@ -34,7 +34,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -181,10 +180,18 @@ fun LogPanel(modifier: Modifier, fill: Boolean, showTitle: Boolean = true, start
     val entries by LogBus.entries.collectAsStateWithLifecycle()
     val sites by ConnectionFeed.sites.collectAsStateWithLifecycle()
 
-    DisposableEffect(Unit) {
+    // WhileStarted, not DisposableEffect: composition survives
+    // backgrounding, and an open log sheet used to keep the 1s
+    // connection poll and the logcat tail process running with the
+    // app in the background. Detaching also stops both sources;
+    // re-attaching on return re-seeds from the logcat backlog and
+    // the connection cursor, so nothing shown is lost.
+    dev.cluvex.zedsecure.ui.components.WhileStarted {
         LogBus.attach()
         ConnectionFeed.attach()
-        onDispose {
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
             ConnectionFeed.detach()
             LogBus.detach()
         }
@@ -215,7 +222,7 @@ fun LogPanel(modifier: Modifier, fill: Boolean, showTitle: Boolean = true, start
     LaunchedEffect(shown.size, picked) {
         if (shown.isNotEmpty() && atBottom) listState.scrollToItem(shown.lastIndex)
     }
-    val exportText = { if (sitesMode) connExport(shownSites) else shown.joinToString("\n") { LogBus.render(it) } }
+    val exportText = { dev.cluvex.zedsecure.core.ErrorReport.redact(if (sitesMode) connExport(shownSites) else shown.joinToString("\n") { LogBus.render(it) }) }
     val clearShown = { if (sitesMode) ConnectionFeed.clear() else LogBus.clear() }
 
     if (Noir.active) {

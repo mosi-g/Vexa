@@ -71,6 +71,10 @@ class SingBoxEngine(
 
     val isRunning: Boolean get() = active.get()
 
+    // Synchronised with stop(): the command server is a process
+    // singleton, so racing start/stop must serialise instead of
+    // leaving two engines (or a stopped one reported running).
+    @Synchronized
     fun start(configJson: String) {
         setUp(service)
         val commandServer = CommandServer(serverHandler, platform)
@@ -103,6 +107,7 @@ class SingBoxEngine(
         }, "sing-box-client").start()
     }
 
+    @Synchronized
     fun stop() {
         val wasActive = active.getAndSet(false)
         if (running === this) running = null

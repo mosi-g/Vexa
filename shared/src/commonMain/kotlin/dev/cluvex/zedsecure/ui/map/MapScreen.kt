@@ -75,7 +75,7 @@ fun MapScreen(
 
     savedOriginCode: String = "",
     savedOriginLabel: String = "",
-    onRealLocation: (code: String, label: String) -> Unit = { _, _ -> },
+    autoGeolocation: Boolean = true,
     vm: MapViewModel = viewModel { MapViewModel() },
 ) {
     val status by VpnManager.status.collectAsStateWithLifecycle()
@@ -99,30 +99,16 @@ fun MapScreen(
     val autoSession by dev.cluvex.zedsecure.core.AutoSelect.session.collectAsStateWithLifecycle()
     val exitGeneration = autoSession?.exitGeneration ?: 0
 
-    LaunchedEffect(connected, status.sessionId, vpnOn, exitGeneration) { vm.refresh() }
-
-    LaunchedEffect(vpnOn, info) {
-        val code = info.countryCode
-        if (!vpnOn && !info.underVpn && !info.loading && !code.isNullOrBlank()) {
-            onRealLocation(code.uppercase(), locationLabel(info.city, info.country))
-        }
-    }
+    // Auto-geolocation off: no automatic exit-IP location lookup.
+    LaunchedEffect(connected, status.sessionId, vpnOn, exitGeneration, autoGeolocation) { if (vpnOn && autoGeolocation) vm.refresh() }
 
     val accent = personalization.connectedColor ?: MaterialTheme.colorScheme.primary
     val originTint = MaterialTheme.colorScheme.tertiary
     val land = MaterialTheme.colorScheme.onSurface
 
     val lookupIsExit = info.underVpn
-    val originCode = when {
-        vpnOn -> savedOriginCode
-        lookupIsExit -> ""
-        else -> info.countryCode.orEmpty()
-    }
-    val originLabel = when {
-        vpnOn -> savedOriginLabel
-        lookupIsExit -> ""
-        else -> locationLabel(info.city, info.country)
-    }
+    val originCode = savedOriginCode
+    val originLabel = savedOriginLabel
     val exitCode = if (vpnOn && lookupIsExit) info.countryCode.orEmpty() else ""
     val exitLabel = if (vpnOn && lookupIsExit) locationLabel(info.city, info.country) else ""
     val needsVpnOff = vpnOn && savedOriginCode.isBlank()

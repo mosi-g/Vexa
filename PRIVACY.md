@@ -23,7 +23,9 @@ tracking libraries, and there is no account to identify you by.
 
 ## Optional features reach third parties
 
-The location lookup, the speed test (Cloudflare), routing-rule downloads
+The home country on the map is read offline from your mobile network or
+SIM; no city is stored. The location lookup (while a VPN is connected, or in
+tools you open), the speed test (Cloudflare), routing-rule downloads
 (GitHub), the update check (GitHub Releases, or the Play listing for Play
 builds) and your chosen DNS or Tor infrastructure each connect out, and each
 of them sees your IP address. Account sign-ins (for example Proton, hide.me,

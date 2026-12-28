@@ -70,6 +70,8 @@ import dev.cluvex.zedsecure.domain.config.WindscribeSession
 import dev.cluvex.zedsecure.domain.config.toStoredJson
 import dev.cluvex.zedsecure.domain.config.windscribeSessionFromStoredJson
 import dev.cluvex.zedsecure.domain.config.SubscriptionSchedule
+import dev.cluvex.zedsecure.domain.config.ChainValidation
+import dev.cluvex.zedsecure.domain.config.ChainValidationException
 import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.domain.config.XrayJsonBuilder
 import kotlin.io.encoding.Base64
@@ -614,6 +616,15 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     fun addProxyChain(memberIds: List<String>, name: String, id: String? = null): VpnProfile {
+        // Reject loops / repeated hops / unusable members at save
+        // time (import, restore, hand-built pairs), not only when
+        // the chain is later connected. Missing members stay
+        // saveable: the member may be re-imported later, and the
+        // connect path reports them by name.
+        ChainValidation.validateProxyChain(
+            memberIds, _profiles.value.associateBy { it.id },
+            selfId = id, chainName = name,
+        )?.let { throw ChainValidationException(it) }
         val existing = id?.let { profile(it) }
         val profile = VpnProfile.fromProxyChain(
             memberIds = memberIds,
@@ -646,6 +657,13 @@ class ConfigRepository(private val store: KeyValueStore) {
         name: String,
         id: String? = null,
     ): VpnProfile {
+        val byId = _profiles.value.associateBy { it.id }
+        val innerProfile = byId[innerId]
+        val outerProfile = byId[outerId]
+        if (innerProfile != null && outerProfile != null) {
+            ChainValidation.validateCrossChain(innerProfile, outerProfile, byId, selfId = id)
+                ?.let { throw ChainValidationException(it) }
+        }
         val existing = id?.let { profile(it) }
         val profile = VpnProfile.fromCrossChain(
             innerId = innerId,
@@ -776,6 +794,9 @@ class ConfigRepository(private val store: KeyValueStore) {
         val outer = profile(outerId) ?: run { missing += outerId.take(8); null }
         if (missing.isNotEmpty()) throw ProxyChainMemberMissingException(missing)
         inner!!; outer!!
+        ChainValidation.validateCrossChain(
+            inner, outer, _profiles.value.associateBy { it.id }, selfId = profile.id,
+        )?.let { throw ChainValidationException(it) }
         if (!outer.canCarryChain) {
             throw CrossChainUnsupportedException(CrossChainUnsupportedException.CARRIER, outer.name)
         }
@@ -849,9 +870,18 @@ class ConfigRepository(private val store: KeyValueStore) {
     ): String {
         val ids = profile.proxyChainSettings()
             ?: throw IllegalStateException("not a proxy-chain profile")
+        // Loops, repeated hops and unusable members are rejected
+        // with the hop named, before any config is built.
+        ChainValidation.validateProxyChain(
+            ids, _profiles.value.associateBy { it.id },
+            selfId = profile.id, chainName = profile.name,
+        )?.let { throw ChainValidationException(it) }
         val missing = mutableListOf<String>()
         val servers = ids.mapNotNull { memberId ->
-            val member = profile(memberId)
+            // Sealed members unseal to their real form (canCarryChain
+            // already promises they can hop); without this they were
+            // misreported as missing members.
+            val member = profile(memberId)?.unsealed()
             if (member == null) {
                 missing += memberId.take(8)
                 return@mapNotNull null
@@ -970,20 +1000,29 @@ class ConfigRepository(private val store: KeyValueStore) {
         return changed
     }
 
-    fun shareLinkOf(profile: VpnProfile): String? {
+    fun shareLinkOf(profile: VpnProfile): String? = shareLinkOf(profile, mutableSetOf())
+
+    private fun shareLinkOf(profile: VpnProfile, visiting: MutableSet<String>): String? {
         val src = profile.source
         val memberIds = when (src) {
             is ProfileSource.ProxyChain -> src.memberIds
             is ProfileSource.CrossChain -> listOf(src.innerId, src.outerId)
             else -> return profile.rawPayload()
         }
-        val byId = _profiles.value.associateBy { it.id }
-        val members = memberIds.map { id ->
-            val member = byId[id] ?: return null
+        // A cyclic chain in restored/hand-edited data must not
+        // recurse forever (stack overflow = whole-app crash).
+        if (!visiting.add(profile.id)) return null
+        try {
+            val byId = _profiles.value.associateBy { it.id }
+            val members = memberIds.map { id ->
+                val member = byId[id] ?: return null
 
-            shareLinkOf(member) ?: return null
+                shareLinkOf(member, visiting) ?: return null
+            }
+            return ZedLink.build(profile.name, src, members)
+        } finally {
+            visiting.remove(profile.id)
         }
-        return ZedLink.build(profile.name, src, members)
     }
 
     private fun importZedLink(text: String): Int {
@@ -1009,8 +1048,15 @@ class ConfigRepository(private val store: KeyValueStore) {
                     created.forEach { remove(it) }
                     throw e
                 }
-                if (src is ProfileSource.ProxyChain) addProxyChain(ids, name)
-                else addCrossChain(ids[0], ids[1], name)
+                try {
+                    if (src is ProfileSource.ProxyChain) addProxyChain(ids, name)
+                    else addCrossChain(ids[0], ids[1], name)
+                } catch (e: Throwable) {
+                    // e.g. a looped/incompatible imported chain: do
+                    // not leave its freshly imported members behind.
+                    created.forEach { remove(it) }
+                    throw e
+                }
                 lastImportDuplicates = 0
                 1
             }
@@ -1071,8 +1117,25 @@ class ConfigRepository(private val store: KeyValueStore) {
         }
     }
 
-    private fun fastestOf(members: List<VpnProfile>): String? =
-        members.filter { (it.lastPingMs ?: -1) > 0 }.minByOrNull { it.lastPingMs!! }?.id
+    /**
+     * Initial member for an auto-select group, by composite score
+     * (see AutoSelectScoring) over the stored probe result — not
+     * ping alone. Only members proven reachable (a positive last
+     * probe) are eligible: handing the core a known-dead or
+     * never-measured initial would delay the first connection,
+     * while no initial lets the core probe everyone itself. As
+     * richer per-profile history (success/loss/speed) is stored,
+     * it feeds the same scoring without changing this call site.
+     */
+    private fun bestInitialOf(members: List<VpnProfile>): String? =
+        members
+            .filter { (it.lastPingMs ?: -1) > 0 }
+            .maxByOrNull {
+                dev.cluvex.zedsecure.core.AutoSelectScoring
+                    .score(dev.cluvex.zedsecure.core.AutoSelectScoring.metricsOfStoredPing(it.lastPingMs))
+                    ?: Double.NEGATIVE_INFINITY
+            }
+            ?.id
 
     fun resolveRuleGroups(
         rulesets: List<dev.cluvex.zedsecure.domain.model.RulesetItem>,
@@ -1088,7 +1151,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             val members = autoSelectMembers(subscriptionId, excluded)
             val built = autoMembersOf(members)
             if (built.isEmpty()) return@mapNotNull null
-            tag to RuleGroup(built, fastestOf(members))
+            tag to RuleGroup(built, bestInitialOf(members))
         }
         .toMap()
 
@@ -1105,10 +1168,10 @@ class ConfigRepository(private val store: KeyValueStore) {
         }
         val built = autoMembersOf(members)
         val remembered = lastAutoSelectPick(profile.id)?.takeIf { id -> members.any { it.id == id } }
-        val fastest = fastestOf(members)
+        val bestInitial = bestInitialOf(members)
         return XrayJsonBuilder.buildAutoSelect(
             members = built,
-            tuning = tuning.copy(initialProfileId = tuning.initialProfileId ?: remembered ?: fastest),
+            tuning = tuning.copy(initialProfileId = tuning.initialProfileId ?: remembered ?: bestInitial),
             options = options,
         )
     }
@@ -3276,7 +3339,12 @@ class ConfigRepository(private val store: KeyValueStore) {
             ?.let { if (it == LEGACY_SING_BOX_UA) SING_BOX_UA else it }
             ?: DEFAULT_UA
 
-    fun createLockedZsx(request: ZsxSealRequest): ByteArray = ZsxCrypto.seal(request)
+    // Locked-config export requires a password: a passwordless .zsx is
+    // obfuscation only and must not be handed out as if it were safe.
+    fun createLockedZsx(request: ZsxSealRequest): ByteArray {
+        require(!request.password.isNullOrEmpty()) { "A password is required to export a locked config" }
+        return ZsxCrypto.seal(request)
+    }
 
     fun lockedRequests(chosen: List<VpnProfile>, form: ZsxSealRequest, combine: Boolean): List<Pair<ZsxSealRequest, String>> {
         val members = if (combine) autoMembersOf(chosen) else emptyList()

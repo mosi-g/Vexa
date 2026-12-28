@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.cluvex.zedsecure.core.AutoSelect
+import dev.cluvex.zedsecure.core.AutoSelectScoring
 import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.platform.currentTimeMillis
 import dev.cluvex.zedsecure.shared.resources.Res
@@ -369,12 +370,7 @@ fun AutoSelectSheet(
                 color = MaterialTheme.colorScheme.primary,
             )
             if (live != null && status != null) {
-                val rows = live.memberProfiles.entries.sortedWith(
-                    compareBy<Map.Entry<String, String>>(
-                        { status.member(it.key)?.health?.ordinal?.let(::healthRank) ?: 9 },
-                        { status.member(it.key)?.delayMs?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE },
-                    ),
-                )
+                val rows = sortedLiveRows(live, status, members)
                 rows.forEach { (tag, profileId) ->
                     LiveMemberRow(
                         name = memberName(profileId) ?: tag,
@@ -387,7 +383,7 @@ fun AutoSelectSheet(
                     )
                 }
             } else {
-                members.sortedBy { (it.lastPingMs ?: -1).let { p -> if (p > 0) p else Int.MAX_VALUE } }
+                sortedStoredMembers(members)
                     .forEach { StoredMemberRow(it) }
             }
 
@@ -611,6 +607,38 @@ private fun healthRank(ordinal: Int): Int = when (AutoSelect.Health.entries[ordi
     AutoSelect.Health.Dead -> 3
 }
 
+/**
+ * Member ordering by composite score (success / loss / speed /
+ * latency / stability, renormalised over whatever is measured —
+ * see AutoSelectScoring), not ping alone. Health and delay stay
+ * as tie-breakers so equal scores keep a sensible order.
+ */
+private fun sortedLiveRows(
+    live: AutoSelect.Session,
+    status: AutoSelect.Status,
+    members: List<VpnProfile>,
+): List<Map.Entry<String, String>> {
+    val pingById = members.associate { it.id to it.lastPingMs }
+    val scoreOf = { entry: Map.Entry<String, String> ->
+        status.member(entry.key)?.let {
+            AutoSelectScoring.score(AutoSelectScoring.metricsOfLiveMember(it, pingById[entry.value]))
+        }
+    }
+    return live.memberProfiles.entries.sortedWith(
+        compareBy<Map.Entry<String, String>> {
+            when (val score = scoreOf(it)) {
+                null -> 1
+                else -> if (score > 0.0) 0 else 2
+            }
+        }.thenByDescending { scoreOf(it) ?: Double.NEGATIVE_INFINITY }
+            .thenBy { status.member(it.key)?.health?.ordinal?.let(::healthRank) ?: 9 }
+            .thenBy { status.member(it.key)?.delayMs?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE },
+    )
+}
+
+private fun sortedStoredMembers(members: List<VpnProfile>): List<VpnProfile> =
+    AutoSelectScoring.ranked(members) { AutoSelectScoring.metricsOfStoredPing(it.lastPingMs) }
+
 @Composable
 private fun ago(atMs: Long): String {
     val seconds = ((currentTimeMillis() - atMs) / 1000).coerceAtLeast(0)
@@ -715,12 +743,7 @@ private fun NoirAutoSelectSheet(
             )
             NoirCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 if (live != null && status != null) {
-                    val rows = live.memberProfiles.entries.sortedWith(
-                        compareBy<Map.Entry<String, String>>(
-                            { status.member(it.key)?.health?.ordinal?.let(::healthRank) ?: 9 },
-                            { status.member(it.key)?.delayMs?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE },
-                        ),
-                    )
+                    val rows = sortedLiveRows(live, status, members)
                     rows.forEachIndexed { i, (tag, profileId) ->
                         if (i > 0) NoirHairline(Modifier.padding(start = 16.dp))
                         NoirAutoLiveRow(
@@ -734,7 +757,7 @@ private fun NoirAutoSelectSheet(
                         )
                     }
                 } else {
-                    members.sortedBy { (it.lastPingMs ?: -1).let { p -> if (p > 0) p else Int.MAX_VALUE } }
+                    sortedStoredMembers(members)
                         .forEachIndexed { i, p ->
                             if (i > 0) NoirHairline(Modifier.padding(start = 16.dp))
                             NoirAutoStoredRow(p)

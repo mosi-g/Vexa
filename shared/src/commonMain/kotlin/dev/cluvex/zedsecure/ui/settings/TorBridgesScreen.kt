@@ -39,7 +39,10 @@ import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.core.tor.TorBridges
 import dev.cluvex.zedsecure.domain.model.AppSettings
+import dev.cluvex.zedsecure.core.ProbeLimits
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import dev.cluvex.zedsecure.ui.platform.mouseDragScrollVertical
@@ -69,9 +72,17 @@ fun TorBridgesScreen(
         onUpdate { it.copy(torEnabledBridges = next.joinToString("\n")) }
     }
 
+    // One shared cap for single and "ping all": previously every
+    // bridge was probed at once, however long the list.
+    val pingPermits = remember { Semaphore(ProbeLimits.SMALL_BATCH_CONCURRENCY) }
+
     fun pingOne(b: TorBridges.Bridge) {
         pings[b.line] = -2L
-        scope.launch(Dispatchers.Default) { pings[b.line] = TorBridges.ping(b, s.torSnowflakeRendezvous) }
+        scope.launch(Dispatchers.Default) {
+            pings[b.line] = pingPermits.withPermit {
+                TorBridges.ping(b, s.torSnowflakeRendezvous)
+            }
+        }
     }
 
     val direction = LocalLayoutDirection.current
@@ -103,7 +114,9 @@ fun TorBridgesScreen(
                             bridges.map { b ->
                                 pings[b.line] = -2L
                                 launch(Dispatchers.Default) {
-                                    pings[b.line] = TorBridges.ping(b, s.torSnowflakeRendezvous)
+                                    pings[b.line] = pingPermits.withPermit {
+                                        TorBridges.ping(b, s.torSnowflakeRendezvous)
+                                    }
                                 }
                             }.joinAll()
                             pingingAll = false

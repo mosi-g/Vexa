@@ -11,6 +11,7 @@ import dev.cluvex.zedsecure.platform.httpTimedTransfer
 import dev.cluvex.zedsecure.platform.socks5ConnectMillis
 import dev.cluvex.zedsecure.platform.tcpConnectMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -78,6 +79,22 @@ object PingService {
     private const val CUSTOM_PROBE_CONCURRENCY = 8
 
     private val geoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Country lookups run detached from the batch that spawned them
+    // (results may land after the ping itself finishes), but they
+    // must not outlive a cancel or a newer batch: every lookup is a
+    // child of this job, and starting/cancelling a batch cancels it.
+    // Before, leaving the servers screen or cancelling a ping left
+    // up to one queued geo lookup per profile probing in the
+    // background until the queue drained.
+    @kotlin.concurrent.Volatile
+    private var geoParent: Job = SupervisorJob()
+
+    fun cancelGeoLookups() {
+        val old = geoParent
+        geoParent = SupervisorJob()
+        old.cancel()
+    }
 
     /** Xray's real-delay method, applied everywhere a ping number is
      * produced: two attempts, report the minimum. Xray itself does
@@ -268,10 +285,14 @@ object PingService {
         chainConfig: (VpnProfile, Int?) -> String? = { _, _ -> null },
         carrierFor: (VpnProfile) -> AetherProfile? = { null },
         detectCountry: Boolean = false,
+        globalPermits: Semaphore? = null,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
 
     ) = withContext(Dispatchers.IO) {
+        // A new batch supersedes country lookups still queued from
+        // the previous one.
+        cancelGeoLookups()
         val realPermits = concurrency.takeIf { it in 1..128 } ?: REAL_PING_CONCURRENCY
         val url = delayUrl.ifBlank { NetworkInfoRepository.DELAY_TEST_URL }
         val permits = Semaphore(if (useRealDelay) realPermits else realPermits * 2)
@@ -303,7 +324,7 @@ object PingService {
                             udp -> udpPermits
                             else -> permits
                         }
-                        val ms = pool.withPermit {
+                        val probe: suspend () -> Long = {
                             when {
                                 // No carrier, no probe: an over-Aether profile
                                 // measured direct would report a path its
@@ -334,6 +355,16 @@ object PingService {
                                 }
                             }
                         }
+                        // Sub-pool first, then the batch-wide cap:
+                        // the same order the coordinator's buckets
+                        // use, so no lock-ordering deadlock.
+                        val ms = pool.withPermit {
+                            if (globalPermits != null) {
+                                globalPermits.withPermit { probe() }
+                            } else {
+                                probe()
+                            }
+                        }
 
                         val latency = if (ms > 0) ms.toInt() else FAILED_PING
 
@@ -344,8 +375,14 @@ object PingService {
                         // resolves the server host direct, outside the
                         // carrier the profile is meant to travel through.
                         if (detectCountry && carrierPort == null && profile.countryCode == null) {
-                            geoScope.launch {
-                                val country = geoPermits.withPermit { GeoLookup.countryOf(profile.address) }
+                            geoScope.launch(geoParent) {
+                                val country = geoPermits.withPermit {
+                                    if (globalPermits != null) {
+                                        globalPermits.withPermit { GeoLookup.countryOf(profile.address) }
+                                    } else {
+                                        GeoLookup.countryOf(profile.address)
+                                    }
+                                }
                                 if (country != null) onResult(profile.id, latency, country)
                             }
                         }

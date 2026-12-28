@@ -1,5 +1,6 @@
 package dev.cluvex.zedsecure.data.net
 
+import dev.cluvex.zedsecure.core.ProbeLimits
 import dev.cluvex.zedsecure.domain.config.AetherProfile
 import dev.cluvex.zedsecure.domain.config.LanternServers
 import dev.cluvex.zedsecure.domain.config.VpnProfile
@@ -48,6 +49,7 @@ object PingCoordinator {
         onFinished: () -> Unit = {},
     ) {
         job?.cancel()
+        PingService.cancelGeoLookups()
         val mine = ++generation
         _progress.value = Progress(0, profiles.size, useRealDelay)
         job = scope.launch {
@@ -86,9 +88,18 @@ object PingCoordinator {
                         )
                     }
                 }
+                // One cap for the whole batch: each bucket used to
+                // apply its own semaphore in parallel (Lantern 16 +
+                // Firefox 16 + hide.me 8 + the rest at the user
+                // setting), so a mixed list ran far more probes at
+                // once than the setting suggests. Buckets keep their
+                // sub-caps; every actual probe also takes a global
+                // permit (sub-pool first, then global, everywhere).
+                val globalCap = ProbeLimits.globalCap(concurrency, useRealDelay)
+                val globalPermits = Semaphore(globalCap)
                 coroutineScope {
                     val lanternJob = async {
-                        measureLantern(lantern, useRealDelay, onResult) {
+                        measureLantern(lantern, useRealDelay, globalPermits, onResult) {
                             progressLock.withLock {
                                 lanternDone++
                                 report()
@@ -96,7 +107,7 @@ object PingCoordinator {
                         }
                     }
                     val rakhshJob = async {
-                        measureRakhsh(rakhsh, useRealDelay, delayUrl, onResult) {
+                        measureRakhsh(rakhsh, useRealDelay, delayUrl, globalPermits, onResult) {
                             progressLock.withLock {
                                 rakhshDone++
                                 report()
@@ -104,7 +115,7 @@ object PingCoordinator {
                         }
                     }
                     val firefoxJob = async {
-                        measureFirefox(firefox, useRealDelay, delayUrl, onResult) {
+                        measureFirefox(firefox, useRealDelay, delayUrl, globalPermits, globalCap, onResult) {
                             progressLock.withLock {
                                 firefoxDone++
                                 report()
@@ -112,7 +123,7 @@ object PingCoordinator {
                         }
                     }
                     val hideMeJob = async {
-                        measureHideMe(hideMe, onResult) {
+                        measureHideMe(hideMe, globalPermits, onResult) {
                             progressLock.withLock {
                                 hideMeDone++
                                 report()
@@ -128,6 +139,7 @@ object PingCoordinator {
                             chainConfig = chainConfig,
                             carrierFor = carrierFor,
                             detectCountry = detectCountry,
+                            globalPermits = globalPermits,
                             onProgress = { done, _ ->
                                 restDone = done
                                 report()
@@ -158,6 +170,7 @@ object PingCoordinator {
     private suspend fun measureLantern(
         profiles: List<VpnProfile>,
         useRealDelay: Boolean,
+        globalPermits: Semaphore,
         onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
         onDone: suspend () -> Unit,
     ) {
@@ -196,7 +209,9 @@ object PingCoordinator {
                                 PingService.FAILED_PING
                             } else {
                                 val tcp = permits.withPermit {
-                                    PingService.tcpPing(host, port, timeoutMs = 3_000)
+                                    globalPermits.withPermit {
+                                        PingService.tcpPing(host, port, timeoutMs = 3_000)
+                                    }
                                 }
                                 if (tcp > 0) tcp.toInt() else PingService.FAILED_PING
                             }
@@ -219,6 +234,8 @@ object PingCoordinator {
         profiles: List<VpnProfile>,
         useRealDelay: Boolean,
         delayUrl: String,
+        globalPermits: Semaphore,
+        globalCap: Int,
         onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
         onDone: suspend () -> Unit,
     ) {
@@ -232,7 +249,9 @@ object PingCoordinator {
                             ?.takeIf { it.isNotBlank() } ?: profile.address
                         val port = profile.port.takeIf { it in 1..65535 } ?: 2499
                         val tcp = if (host.isBlank()) -1L else permits.withPermit {
-                            PingService.tcpPing(host, port, timeoutMs = 3_000)
+                            globalPermits.withPermit {
+                                PingService.tcpPing(host, port, timeoutMs = 3_000)
+                            }
                         }
                         onResult(
                             profile.id,
@@ -259,6 +278,12 @@ object PingCoordinator {
             kotlinx.coroutines.channels.Channel.UNLIMITED,
         )
         val reported = mutableSetOf<String>()
+        // The platform batch probes up to 4 edges at once internally;
+        // reserve that many global permits for its whole run so the
+        // batch cap still holds (never more than the cap itself).
+        val reserved = minOf(4, globalCap)
+        repeat(reserved) { globalPermits.acquire() }
+        try {
         coroutineScope {
             val probing = async(Dispatchers.IO) {
                 try {
@@ -284,6 +309,9 @@ object PingCoordinator {
             }
             probing.await()
         }
+        } finally {
+            repeat(reserved) { globalPermits.release() }
+        }
         profiles.filter { it.id !in reported }.forEach {
             onResult(it.id, PingService.FAILED_PING, it.countryCode)
             onDone()
@@ -301,6 +329,7 @@ object PingCoordinator {
      * latency figure; it is used in both TCP and real-delay modes. */
     private suspend fun measureHideMe(
         profiles: List<VpnProfile>,
+        globalPermits: Semaphore,
         onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
         onDone: suspend () -> Unit,
     ) {
@@ -316,6 +345,7 @@ object PingCoordinator {
                         PingService.FAILED_PING
                     } else {
                         permits.withPermit {
+                          globalPermits.withPermit {
                             // 2s, not 3s: tcpPing already tries
                             // twice (bestOfTwo) and the 430
                             // fallback doubles that again, so a
@@ -326,6 +356,7 @@ object PingCoordinator {
                                 tcp = PingService.tcpPing(host, 430, timeoutMs = 2_000)
                             }
                             if (tcp > 0) tcp.toInt() else PingService.FAILED_PING
+                          }
                         }
                     }
                     onResult(profile.id, ms, profile.countryCode)
@@ -343,6 +374,7 @@ object PingCoordinator {
         profiles: List<VpnProfile>,
         useRealDelay: Boolean,
         delayUrl: String,
+        globalPermits: Semaphore,
         onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
         onDone: suspend () -> Unit,
     ) {
@@ -352,14 +384,22 @@ object PingCoordinator {
                 carrier.startsWith("udp")
             val ms: Int = when {
                 !useRealDelay && !udpCarrier -> {
-                    val tcp = PingService.tcpPing(profile.address, profile.port, timeoutMs = 3_000)
+                    val tcp = globalPermits.withPermit {
+                        PingService.tcpPing(profile.address, profile.port, timeoutMs = 3_000)
+                    }
                     if (tcp > 0) tcp.toInt() else PingService.FAILED_PING
                 }
                 else -> {
                     val probe = PingService.rakhshProbe
-                    val real = if (probe == null) -1L else runCatching {
-                        probe(profile, delayUrl)
-                    }.getOrDefault(-1L)
+                    val real = if (probe == null) -1L else globalPermits.withPermit {
+                        try {
+                            probe(profile, delayUrl)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            -1L
+                        }
+                    }
                     if (real > 0) real.toInt() else PingService.FAILED_PING
                 }
             }
@@ -371,6 +411,7 @@ object PingCoordinator {
     fun cancel() {
         generation++
         job?.cancel()
+        PingService.cancelGeoLookups()
         job = null
         _progress.value = null
     }

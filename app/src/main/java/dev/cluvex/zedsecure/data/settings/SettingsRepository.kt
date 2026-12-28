@@ -284,6 +284,7 @@ class SettingsRepository(context: Context) {
                 ?.let { runCatching { aiJson.decodeFromString(NoirPrefs.serializer(), it) }.getOrNull() }
                 ?: d.noir,
             detectServerLocation = prefs.getBoolean("detect_server_location", d.detectServerLocation),
+            autoGeolocation = prefs.getBoolean("auto_geolocation", d.autoGeolocation),
             localProxyAuth = prefs.getBoolean("local_proxy_auth", d.localProxyAuth),
             reconnectOnNetworkChange = prefs.getBoolean("reconnect_on_network_change", d.reconnectOnNetworkChange),
 
@@ -528,6 +529,7 @@ class SettingsRepository(context: Context) {
             putString("glass_prefs", aiJson.encodeToString(GlassPrefs.serializer(), s.glass))
             putString("noir_prefs", aiJson.encodeToString(NoirPrefs.serializer(), s.noir))
             putBoolean("detect_server_location", s.detectServerLocation)
+            putBoolean("auto_geolocation", s.autoGeolocation)
             putBoolean("local_proxy_auth", s.localProxyAuth)
             putBoolean("reconnect_on_network_change", s.reconnectOnNetworkChange)
             putString("ai_settings", aiJson.encodeToString(AiSettings.serializer(), s.ai))

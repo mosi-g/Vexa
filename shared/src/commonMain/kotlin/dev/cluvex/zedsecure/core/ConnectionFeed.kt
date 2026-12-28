@@ -49,6 +49,8 @@ object ConnectionFeed {
 
     private const val MAX_PORTS = 6
 
+    private const val MAX_NETWORKS = 4
+
     private const val POLL_MS = 1_000L
 
     private val DIRECT_TAGS = setOf("direct", "bypass", "freedom")
@@ -162,7 +164,14 @@ object ConnectionFeed {
                         hits = old.hits + 1,
                         last = maxOf(old.last, r.time),
                         ports = if (r.port > 0 && r.port !in old.ports) (old.ports + r.port).take(MAX_PORTS) else old.ports,
-                        networks = if (r.network.isBlank()) old.networks else old.networks + r.network,
+                        // Capped like ports: network strings come
+                        // from the core, and a site entry lives for
+                        // the whole session.
+                        networks = if (r.network.isBlank()) {
+                            old.networks
+                        } else {
+                            old.networks.cappedPlus(r.network, MAX_NETWORKS)
+                        },
                         protocol = r.protocol.ifBlank { old.protocol },
                         app = r.app.ifBlank { old.app },
                     )

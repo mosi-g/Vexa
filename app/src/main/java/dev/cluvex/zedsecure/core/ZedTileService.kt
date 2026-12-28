@@ -76,6 +76,14 @@ class ZedTileService : TileService() {
             openAppToConnect()
             return
         }
+        // Claim the session before planning: planning can take
+        // tens of seconds, and while the state still read Idle a
+        // second tile tap (or the in-app button) started a second
+        // plan racing this one, and a stop in between was undone
+        // when this plan landed. Connecting makes the next tap a
+        // stop, exactly like the in-app planning press.
+        VpnManager.onStarting(profile.name)
+        val mine = VpnManager.status.value.sessionId
         scope.launch {
             // Bounded like the in-app connect path: planning can
             // do blocking network work (hide.me key exchange)
@@ -86,6 +94,13 @@ class ZedTileService : TileService() {
             }
             val plan = withTimeoutOrNull(45_000L) { deferred.await() }
             if (plan == null) deferred.cancel()
+            // Superseded while planning (stopped, or a newer
+            // session claimed the state): this plan must neither
+            // start the VPN nor clear the newer session's state.
+            val status = VpnManager.status.value
+            if (status.sessionId != mine || status.state != ConnectionState.Connecting) {
+                return@launch
+            }
             val started = plan is StartPlanner.Plan.Start && runCatching {
                 AndroidVpn.start(
                     this@ZedTileService,
@@ -95,6 +110,7 @@ class ZedTileService : TileService() {
                     plan.kind,
                     plan.engine,
                     proxyOnly = plan.proxyOnly,
+                    chain = plan.chain,
                 )
             }.isSuccess
             if (!started) {

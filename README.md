@@ -43,9 +43,13 @@ moves the connection to the fastest one.
 - **Home** is built around the route map (your remembered home location to
   the current exit), a rectangular connect button, the connection card
   (IP, location, ping) and live download/upload speed cards.
-- **The map checks your home location automatically** every time the app
-  opens while no VPN is up, and remembers it — so the origin side of the
-  route stays correct even while connected through an exit elsewhere.
+- **The home country** on the map is read offline from the mobile network or
+  SIM; no request is sent and no city is stored. This is the v9
+  geolocation behaviour. The **Automatic geolocation** setting (Settings,
+  on by default) can turn it all off: no home-country read, no setup
+  region guess, no automatic exit-location lookup on the map and no
+  server-country lookups, and the remembered home country is forgotten.
+  A manual map refresh still works when you ask for it.
 - Glowing status dots, bright green ping values, pill glass buttons
   ("Check account", "Update") and a glass tab bar with a circular search
   button, consistently across Home, Servers, Settings and account sheets.
@@ -111,11 +115,32 @@ your own account/session on your device.
 - Speed test, MTU finder, DNS resolver scanner and a live log
 - English, Persian, Russian and Chinese
 
+## Privacy, backup and permissions
+
+- **Backup/export is always encrypted.** Backing up everything or
+  exporting settings requires a password (at least 8 characters); the
+  file (`.zsx`, Argon2id + AES-256-GCM) never contains plaintext server
+  keys or passwords, and there is no unencrypted export. Restoring
+  decrypts and validates the file before applying anything, so a wrong
+  password or a damaged file changes nothing. Old unencrypted backups
+  can still be restored, but only after a clear warning.
+- **Error report** (Settings) builds a short, understandable summary
+  plus recent log lines with passwords, tokens, keys, server addresses
+  and IP addresses removed. It is only copied or shared when you choose
+  to; nothing is uploaded. Copied/shared logs are redacted the same way.
+- **`QUERY_ALL_PACKAGES`** is kept for per-app proxy (split tunnel): the
+  picker must list every installed app, including non-launchable
+  system/background apps, so any of them can be routed or excluded. A
+  narrower `<queries>` declaration would hide those apps. The list is
+  shown only in the picker and never leaves the device.
+- **Android builds are ARM64 only** (`arm64-v8a` split); there are no
+  `armeabi-v7a`, `x86` or `x86_64` Android APKs.
+
 ## Building
 
 ```sh
 ./tools/get-cores.sh android     # fetch/build every engine core at its pinned commit
-./gradlew :app:assembleDebug     # debug APKs (per-ABI splits: arm64-v8a, armeabi-v7a, x86, x86_64)
+./gradlew :app:assembleDebug     # debug APK (ARM64 only: arm64-v8a split)
 ```
 
 `tools/get-cores.sh` fetches/builds every engine at its pinned commit —
@@ -144,6 +169,28 @@ names (Firefox, Mozilla, hide.me, Windscribe, Proton VPN, Lantern, Psiphon,
 Tor, Geph, Amnezia, …) belong to their owners; this project is not
 affiliated with or endorsed by them, and account features use your own
 account/session on your device.
+
+## Cleartext (http://) policy
+
+On Android the platform HTTP stack and WebViews are https-only
+(Network Security Config, `usesCleartextTraffic=false`), with two
+narrow exceptions that carry no credentials: the
+`www.gstatic.com` generate_204 delay probe and loopback
+(`localhost`/`127.0.0.1`) for local engine endpoints. Account APIs,
+update checks, geo/IP lookups and sign-in pages therefore fail
+closed instead of ever downgrading to cleartext.
+
+One deliberate exception remains: a subscription link you add
+yourself with `http://` still works. Arbitrary subscription hosts
+cannot be allowlisted in the static Network Security Config, so
+that fetch uses the app's raw HTTP client instead of the platform
+stack. The link and server list then travel unencrypted and can be
+read or changed on the way — prefer the `https://` version from
+your provider when one exists. Other user-entered addresses (DoH
+servers, IP-lookup and delay-test URLs) need `https://`, apart
+from the generate_204 probe above. Traffic inside a tunnel config
+(native cores, your `http://` proxy/server endpoints) is not
+affected by this policy.
 
 ## License
 

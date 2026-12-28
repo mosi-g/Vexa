@@ -522,6 +522,12 @@ data class AppSettings(
 
     val detectServerLocation: Boolean = false,
 
+    // Automatic geolocation master switch (default on = v9 behaviour:
+    // home country read offline from SIM/mobile network, map exit-IP
+    // lookup while connected, onboarding region guess). Off stops all
+    // of those probes and clears the remembered home country.
+    val autoGeolocation: Boolean = true,
+
     val localProxyAuth: Boolean = true,
 
     val reconnectOnNetworkChange: Boolean = true,

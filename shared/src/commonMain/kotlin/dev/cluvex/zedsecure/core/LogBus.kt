@@ -15,6 +15,8 @@ data class LogEntry(val time: Long, val source: LogSource, val level: Char, val 
 object LogBus {
     private const val CAPACITY = 3_000
 
+    private const val MAX_OWN_TAGS = 128
+
     private const val SLACK = 256
 
     private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())
@@ -44,7 +46,12 @@ object LogBus {
     private val legacy = Regex("(?s)^([VDIWEF])/([^:\\s]+):?\\s?(.*)$")
 
     fun noteOwnTag(tag: String) {
-        if (tag !in _ownTags.value) _ownTags.update { it + tag }
+        // Bounded: tags come from log call sites (a fixed set in
+        // practice), but this set lives for the whole process and
+        // must not grow without limit if a dynamic tag slips in.
+        if (tag !in _ownTags.value) {
+            _ownTags.update { it.cappedPlus(tag, MAX_OWN_TAGS) }
+        }
     }
 
     fun sourceOfTag(tag: String): LogSource = when (tag) {

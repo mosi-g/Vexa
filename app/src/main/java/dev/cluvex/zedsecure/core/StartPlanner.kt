@@ -48,6 +48,10 @@ class StartPlanner(context: Context) {
             val socksPort: Int,
             val proxyOnly: Boolean,
             val engine: String,
+            // Proxy/cross/over-Aether chain: the service holds
+            // traffic and retries when one hop fails instead of
+            // tearing the session down to direct.
+            val chain: Boolean = false,
         ) : Plan
 
         data class Ikev2(val remark: String, val profile: Ikev2Profile) : Plan
@@ -139,6 +143,7 @@ class StartPlanner(context: Context) {
             socksPort = settings.effectiveLocalProxyPort,
             proxyOnly = proxyOnly,
             engine = if (kind == KIND_RAKHSH) "Rakhsh" else profile.engineLabel,
+            chain = aetherChain != null || profile.isCrossChain || profile.isProxyChain,
         )
     }
 
@@ -169,6 +174,7 @@ class StartPlanner(context: Context) {
 
         is dev.cluvex.zedsecure.data.config.CrossChainUdpUnsupportedException ->
             appContext.getString(R.string.crosschain_udp_unsupported, e.protocol, e.carrier)
+        is dev.cluvex.zedsecure.domain.config.ChainValidationException -> chainProblemMessage(e.problem)
         is dev.cluvex.zedsecure.domain.config.UdpHopUnsupportedException ->
             appContext.getString(R.string.chain_udp_hop_unsupported, e.member, e.previous)
         is dev.cluvex.zedsecure.domain.config.ServerlessHopException -> appContext.getString(
@@ -194,6 +200,35 @@ class StartPlanner(context: Context) {
             appContext.getString(if (e.excluded > 0) R.string.auto_all_excluded else R.string.auto_no_members)
         else -> appContext.getString(R.string.config_invalid)
     }
+
+    /** Localized chain-validation reason, naming the offending hop. */
+    private fun chainProblemMessage(
+        problem: dev.cluvex.zedsecure.domain.config.ChainProblem,
+    ): String =
+        when (problem.kind) {
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.Cycle ->
+                appContext.getString(R.string.chain_problem_cycle, problem.detail)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.DuplicateHop ->
+                appContext.getString(R.string.chain_problem_duplicate, problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.SameEndpoint ->
+                appContext.getString(R.string.chain_problem_same_endpoint, problem.hop, problem.other)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.SameProfile ->
+                appContext.getString(R.string.chain_problem_same_profile, problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.TooFewMembers ->
+                appContext.getString(R.string.chain_problem_too_few, problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.MemberNotUsable ->
+                appContext.getString(R.string.chain_problem_member_unusable, problem.hop, problem.detail)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.ServerlessNotFirst ->
+                appContext.getString(R.string.chain_problem_serverless_not_first, problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.MultipleServerless ->
+                appContext.getString(R.string.chain_problem_multiple_serverless, problem.hop)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.UdpAfterTcp ->
+                appContext.getString(R.string.chain_udp_hop_unsupported, problem.hop, problem.other)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.FirefoxPort ->
+                appContext.getString(R.string.chain_problem_firefox_port, problem.hop, problem.detail)
+            dev.cluvex.zedsecure.domain.config.ChainProblemKind.NestedCrossChain ->
+                appContext.getString(R.string.chain_problem_nested_cross, problem.hop)
+        }
 
     fun engineKindOf(profile: VpnProfile): String = when {
         RakhshMeta.parse(profile.note) != null -> KIND_RAKHSH
@@ -534,6 +569,10 @@ class StartPlanner(context: Context) {
         return org.json.JSONObject().apply {
             put("innerKind", engineKindOf(inner))
             put("inner", engineConfigOf(inner))
+            // Hop names travel with the wrapper so a runtime failure
+            // can say WHICH hop died, not just "chain failed".
+            put("innerName", inner.name)
+            put("outerName", outer.name)
             put("outerKind", engineKindOf(outer))
 
             put("outer", engineConfigOf(outer, carrier = true))

@@ -312,13 +312,9 @@ fun SettingsScreen(
                 reduceMotion = settings.reduceMotion,
                 ipApiUrl = settings.ipApiUrl,
                 personalization = settings.toPersonalization(),
-                savedOriginCode = settings.verifiedOriginCode,
-                savedOriginLabel = settings.verifiedOriginLabel,
-                onRealLocation = { code, label ->
-                    if (code != settings.verifiedOriginCode || label != settings.verifiedOriginLabel) {
-                        onUpdate { it.copy(verifiedOriginCode = code, verifiedOriginLabel = label) }
-                    }
-                },
+                savedOriginCode = if (settings.autoGeolocation) settings.verifiedOriginCode else "",
+                savedOriginLabel = if (settings.autoGeolocation) settings.verifiedOriginLabel else "",
+                autoGeolocation = settings.autoGeolocation,
             )
         }
     }
@@ -1096,6 +1092,16 @@ private fun DnsProtocolsPage(
                     title = stringResource(Res.string.dns_remote_fallback), value = s.remoteDnsFallback, placeholder = "8.8.8.8",
                     onValueChanged = { v -> onUpdate { it.copy(remoteDnsFallback = v) } },
                 )
+                if (!dev.cluvex.zedsecure.domain.config.DnsMtuValidation
+                        .isValidDnsEntry(s.remoteDnsPrimary, s.enableIpv6) ||
+                    !dev.cluvex.zedsecure.domain.config.DnsMtuValidation
+                        .isValidDnsEntry(s.remoteDnsFallback, s.enableIpv6)
+                ) {
+                    SettingsInfoRow(
+                        title = stringResource(Res.string.chain_dns_invalid_title),
+                        body = stringResource(Res.string.chain_dns_invalid_body),
+                    )
+                }
             }
         }
 
@@ -1988,8 +1994,13 @@ private fun VpnPage(
                 enabled = isVpn,
                 numeric = true,
                 onValueChanged = { v ->
-                    v.toIntOrNull()?.coerceIn(1000, 9000)?.let { mtu ->
-                        onUpdate { it.copy(vpnMtu = mtu) }
+                    v.toIntOrNull()?.let { mtu ->
+                        onUpdate {
+                            it.copy(
+                                vpnMtu = dev.cluvex.zedsecure.domain.config.DnsMtuValidation
+                                    .clampTunMtu(mtu),
+                            )
+                        }
                     }
                 },
             )
@@ -2177,13 +2188,34 @@ private fun CorePage(
                 },
             )
 
+            // Sharing without a password needs an explicit confirmation.
+            var openShare by remember { mutableStateOf<((AppSettings) -> AppSettings)?>(null) }
+            openShare?.let { apply ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { openShare = null },
+                    title = { androidx.compose.material3.Text(stringResource(Res.string.lan_open_title)) },
+                    text = { androidx.compose.material3.Text(stringResource(Res.string.lan_open_message)) },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            openShare = null
+                            onUpdate(apply)
+                        }) { androidx.compose.material3.Text(stringResource(Res.string.lan_open_confirm)) }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { openShare = null }) {
+                            androidx.compose.material3.Text(stringResource(Res.string.action_cancel))
+                        }
+                    },
+                )
+            }
+
             SettingsSwitchRow(
                 title = stringResource(Res.string.title_pref_proxy_sharing_enabled),
                 summary = stringResource(Res.string.summary_pref_proxy_sharing_enabled),
                 checked = s.proxySharing,
                 enabled = localProxy,
                 onCheckedChange = { v ->
-                    onUpdate {
+                    val change: (AppSettings) -> AppSettings = {
                         if (v && (it.socksUsername.isBlank() || it.socksPassword.isBlank())) {
                             it.copy(
                                 proxySharing = true,
@@ -2194,6 +2226,7 @@ private fun CorePage(
                             it.copy(proxySharing = v)
                         }
                     }
+                    if (v && !s.lanShareAuth) openShare = change else onUpdate(change)
                 },
             )
             if (s.proxySharing) LanShareAddressRow(s)
@@ -2222,7 +2255,7 @@ private fun CorePage(
                 checked = s.lanShareAuth,
                 enabled = sharing,
                 onCheckedChange = { v ->
-                    onUpdate {
+                    val change: (AppSettings) -> AppSettings = {
                         if (v && (it.socksUsername.isBlank() || it.socksPassword.isBlank())) {
                             it.copy(
                                 lanShareAuth = true,
@@ -2233,6 +2266,7 @@ private fun CorePage(
                             it.copy(lanShareAuth = v)
                         }
                     }
+                    if (!v) openShare = change else onUpdate(change)
                 },
             )
             SettingsEditRow(
@@ -2275,6 +2309,16 @@ private fun CorePage(
                 value = s.directDns,
                 onValueChanged = { v -> onUpdate { it.copy(directDns = v) } },
             )
+            if (!dev.cluvex.zedsecure.domain.config.DnsMtuValidation
+                    .isValidDnsEntry(s.remoteDns, s.enableIpv6) ||
+                !dev.cluvex.zedsecure.domain.config.DnsMtuValidation
+                    .isValidDnsEntry(s.directDns, s.enableIpv6)
+            ) {
+                SettingsInfoRow(
+                    title = stringResource(Res.string.chain_dns_invalid_title),
+                    body = stringResource(Res.string.chain_dns_invalid_body),
+                )
+            }
             dev.cluvex.zedsecure.domain.model.RoutingPresets.regionDirectDns(s.regionCode)?.let { dns ->
                 SettingsSwitchRow(
                     title = stringResource(Res.string.dns_region_title),
@@ -2742,18 +2786,33 @@ private fun AdvancedPage(
                 onCheckedChange = { v -> onUpdate { it.copy(autoSortAfterTest = v) } },
             )
             SettingsSwitchRow(
+                title = stringResource(Res.string.auto_geolocation_title),
+                summary = stringResource(Res.string.auto_geolocation_sum),
+                checked = s.autoGeolocation,
+                onCheckedChange = { v ->
+                    onUpdate {
+                        if (v) it.copy(autoGeolocation = true)
+                        else it.copy(autoGeolocation = false, verifiedOriginCode = "", verifiedOriginLabel = "")
+                    }
+                },
+            )
+            SettingsSwitchRow(
                 title = stringResource(Res.string.bento_detect_location_title),
                 summary = stringResource(Res.string.bento_detect_location_sum),
                 checked = s.detectServerLocation,
+                enabled = s.autoGeolocation,
                 onCheckedChange = { v -> onUpdate { it.copy(detectServerLocation = v) } },
             )
         }
         SettingsBackupGroup(s, onUpdate)
+        ErrorReportGroup()
     }
 }
 
 private val LocalBackupRepository =
     androidx.compose.runtime.staticCompositionLocalOf<dev.cluvex.zedsecure.data.config.ConfigRepository?> { null }
+
+private enum class BackupAction { BackupAll, ExportSettings, Restore, ImportSettings }
 
 @Composable
 private fun SettingsBackupGroup(s: AppSettings, onUpdate: ((AppSettings) -> AppSettings) -> Unit) {
@@ -2761,82 +2820,280 @@ private fun SettingsBackupGroup(s: AppSettings, onUpdate: ((AppSettings) -> AppS
     val scope = rememberCoroutineScope()
     val imported = stringResource(Res.string.settings_imported)
     val invalid = stringResource(Res.string.settings_import_invalid)
+    val wrongPassword = stringResource(Res.string.backup_wrong_password)
+    val corrupt = stringResource(Res.string.backup_corrupt)
     val repository = LocalBackupRepository.current
+
+    // Export always goes through the password dialog (mandatory
+    // password, no plaintext export); restore of an encrypted file
+    // asks for its password; a legacy plaintext file needs an explicit
+    // warning confirmation before anything is applied.
+    var pendingAction by remember { mutableStateOf<BackupAction?>(null) }
+    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var legacyAction by remember { mutableStateOf<BackupAction?>(null) }
+    var legacyBytes by remember { mutableStateOf<ByteArray?>(null) }
+
+    fun applyRestoreText(text: String) {
+        val repo = repository ?: return
+        scope.launch {
+            val backup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                dev.cluvex.zedsecure.data.config.AppBackup.read(text)
+            }
+            if (backup == null) {
+                val settingsOnly = dev.cluvex.zedsecure.domain.model.SettingsBackup.read(text)
+                if (settingsOnly == null) {
+                    platform.toast(invalid)
+                } else {
+                    onUpdate { settingsOnly }
+                    platform.toast(imported)
+                }
+                return@launch
+            }
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                repo.restoreBackup(backup.subscriptions, backup.profiles, backup.activeId)
+            }
+            backup.settings?.let { restored -> onUpdate { restored } }
+            platform.toast(
+                org.jetbrains.compose.resources.getString(Res.string.backup_restored, result.servers, result.subscriptions),
+            )
+        }
+    }
+
+    fun applySettingsText(text: String) {
+        val restored = dev.cluvex.zedsecure.domain.model.SettingsBackup.read(text)
+        if (restored == null) {
+            platform.toast(invalid)
+        } else {
+            onUpdate { restored }
+            platform.toast(imported)
+        }
+    }
+
+    fun pickFor(action: BackupAction) {
+        scope.launch {
+            val pick = platform.pickFileBytes() ?: return@launch
+            if (dev.cluvex.zedsecure.data.config.SecureBackup.isEncryptedContainer(pick.bytes)) {
+                pendingBytes = pick.bytes
+                pendingAction = action
+            } else {
+                // Legacy unencrypted backup: warn clearly first.
+                legacyBytes = pick.bytes
+                legacyAction = action
+            }
+        }
+    }
+
+    fun runWithPassword(action: BackupAction, password: String) {
+        val bytes = pendingBytes
+        pendingAction = null
+        pendingBytes = null
+        scope.launch {
+            try {
+                when (action) {
+                    BackupAction.BackupAll -> {
+                        val repo = repository ?: return@launch
+                        val sealed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val payload = dev.cluvex.zedsecure.data.config.AppBackup.export(
+                                settings = s,
+                                subscriptions = repo.subscriptions.value,
+                                profiles = repo.profiles.value,
+                                activeId = repo.activeId.value,
+                            )
+                            dev.cluvex.zedsecure.data.config.SecureBackup.seal(payload, password)
+                        }
+                        platform.saveFile(
+                            dev.cluvex.zedsecure.data.config.SecureBackup.FILE_NAME,
+                            "application/octet-stream",
+                            sealed,
+                        )
+                    }
+                    BackupAction.ExportSettings -> {
+                        val sealed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            dev.cluvex.zedsecure.data.config.SecureBackup.seal(
+                                dev.cluvex.zedsecure.domain.model.SettingsBackup.export(s),
+                                password,
+                            )
+                        }
+                        platform.saveFile(
+                            dev.cluvex.zedsecure.data.config.SecureBackup.SETTINGS_FILE_NAME,
+                            "application/octet-stream",
+                            sealed,
+                        )
+                    }
+                    BackupAction.Restore, BackupAction.ImportSettings -> {
+                        val data = bytes ?: return@launch
+                        // Decrypt + validate fully before applying:
+                        // wrong password / corrupt file changes nothing.
+                        val payload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            dev.cluvex.zedsecure.data.config.SecureBackup.open(data, password)
+                        }
+                        if (action == BackupAction.Restore) applyRestoreText(payload) else applySettingsText(payload)
+                    }
+                }
+            } catch (e: dev.cluvex.zedsecure.data.config.SecureBackup.SecureBackupException) {
+                platform.toast(
+                    when (e.failure) {
+                        dev.cluvex.zedsecure.data.config.SecureBackup.Failure.WrongPassword -> wrongPassword
+                        dev.cluvex.zedsecure.data.config.SecureBackup.Failure.NotEncryptedBackup -> invalid
+                        else -> corrupt
+                    },
+                )
+            }
+        }
+    }
+
     SettingsGroup(stringResource(Res.string.settings_backup_group)) {
         if (repository != null) {
             SettingsActionRow(
                 title = stringResource(Res.string.backup_all_title),
                 summary = stringResource(Res.string.backup_all_sum),
-                onClick = {
-                    scope.launch {
-                        val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            dev.cluvex.zedsecure.data.config.AppBackup.export(
-                                settings = s,
-                                subscriptions = repository.subscriptions.value,
-                                profiles = repository.profiles.value,
-                                activeId = repository.activeId.value,
-                            ).encodeToByteArray()
-                        }
-                        platform.saveFile(dev.cluvex.zedsecure.data.config.AppBackup.FILE_NAME, "application/json", bytes)
-                    }
-                },
+                onClick = { pendingAction = BackupAction.BackupAll },
             )
             SettingsActionRow(
                 title = stringResource(Res.string.backup_restore_title),
                 summary = stringResource(Res.string.backup_restore_sum),
-                onClick = {
-                    scope.launch {
-                        val pick = platform.pickFileBytes() ?: return@launch
-                        val text = pick.bytes.decodeToString()
-                        val backup = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            dev.cluvex.zedsecure.data.config.AppBackup.read(text)
-                        }
-                        if (backup == null) {
-                            val settingsOnly = dev.cluvex.zedsecure.domain.model.SettingsBackup.read(text)
-                            if (settingsOnly == null) {
-                                platform.toast(invalid)
-                            } else {
-                                onUpdate { settingsOnly }
-                                platform.toast(imported)
-                            }
-                            return@launch
-                        }
-                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            repository.restoreBackup(backup.subscriptions, backup.profiles, backup.activeId)
-                        }
-                        backup.settings?.let { restored -> onUpdate { restored } }
-                        platform.toast(
-                            org.jetbrains.compose.resources.getString(Res.string.backup_restored, result.servers, result.subscriptions),
-                        )
-                    }
-                },
+                onClick = { pickFor(BackupAction.Restore) },
             )
         }
         SettingsActionRow(
             title = stringResource(Res.string.settings_export),
             summary = stringResource(Res.string.settings_export_sum),
-            onClick = {
-                platform.saveFile(
-                    dev.cluvex.zedsecure.domain.model.SettingsBackup.FILE_NAME,
-                    "application/json",
-                    dev.cluvex.zedsecure.domain.model.SettingsBackup.export(s).encodeToByteArray(),
-                )
-            },
+            onClick = { pendingAction = BackupAction.ExportSettings },
         )
         SettingsActionRow(
             title = stringResource(Res.string.settings_import),
             summary = stringResource(Res.string.settings_import_sum),
-            onClick = {
-                scope.launch {
-                    val pick = platform.pickFileBytes() ?: return@launch
-                    val restored = dev.cluvex.zedsecure.domain.model.SettingsBackup.read(pick.bytes.decodeToString())
-                    if (restored == null) {
-                        platform.toast(invalid)
-                    } else {
-                        onUpdate { restored }
-                        platform.toast(imported)
+            onClick = { pickFor(BackupAction.ImportSettings) },
+        )
+    }
+
+    pendingAction?.let { action ->
+        val exporting = action == BackupAction.BackupAll || action == BackupAction.ExportSettings
+        var password by remember(action) { mutableStateOf("") }
+        var confirm by remember(action) { mutableStateOf("") }
+        val acceptable = if (exporting) {
+            dev.cluvex.zedsecure.data.config.SecureBackup.isPasswordAcceptable(password) && password == confirm
+        } else {
+            password.isNotEmpty()
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingAction = null; pendingBytes = null },
+            title = {
+                androidx.compose.material3.Text(
+                    stringResource(
+                        if (exporting) Res.string.backup_password_title else Res.string.backup_password_enter_title,
+                    ),
+                )
+            },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    androidx.compose.material3.Text(
+                        stringResource(
+                            if (exporting) Res.string.backup_password_body else Res.string.backup_password_enter_body,
+                        ),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { androidx.compose.material3.Text(stringResource(Res.string.backup_password_label)) },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (exporting) {
+                        Spacer(Modifier.height(8.dp))
+                        androidx.compose.material3.OutlinedTextField(
+                            value = confirm,
+                            onValueChange = { confirm = it },
+                            label = { androidx.compose.material3.Text(stringResource(Res.string.backup_password_confirm_label)) },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (password.isNotEmpty() &&
+                            !dev.cluvex.zedsecure.data.config.SecureBackup.isPasswordAcceptable(password)
+                        ) {
+                            Spacer(Modifier.height(8.dp))
+                            androidx.compose.material3.Text(stringResource(Res.string.backup_password_too_short))
+                        } else if (confirm.isNotEmpty() && password != confirm) {
+                            Spacer(Modifier.height(8.dp))
+                            androidx.compose.material3.Text(stringResource(Res.string.backup_password_mismatch))
+                        }
                     }
                 }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = acceptable,
+                    onClick = { runWithPassword(action, password) },
+                ) {
+                    androidx.compose.material3.Text(
+                        stringResource(if (exporting) Res.string.backup_password_export else Res.string.backup_password_restore),
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { pendingAction = null; pendingBytes = null },
+                ) { androidx.compose.material3.Text(stringResource(Res.string.action_cancel)) }
+            },
+        )
+    }
+
+    legacyAction?.let { action ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { legacyAction = null; legacyBytes = null },
+            title = { androidx.compose.material3.Text(stringResource(Res.string.backup_legacy_title)) },
+            text = { androidx.compose.material3.Text(stringResource(Res.string.backup_legacy_body)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val text = legacyBytes?.decodeToString().orEmpty()
+                    legacyAction = null
+                    legacyBytes = null
+                    if (action == BackupAction.Restore) applyRestoreText(text) else applySettingsText(text)
+                }) { androidx.compose.material3.Text(stringResource(Res.string.backup_legacy_confirm)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { legacyAction = null; legacyBytes = null },
+                ) { androidx.compose.material3.Text(stringResource(Res.string.action_cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ErrorReportGroup() {
+    val platform = LocalPlatform.current
+    val copied = stringResource(Res.string.error_report_copied)
+    val labels = dev.cluvex.zedsecure.core.ErrorReport.Labels(
+        title = stringResource(Res.string.error_report_title),
+        version = stringResource(Res.string.error_report_version),
+        summary = stringResource(Res.string.error_report_summary),
+        recentErrors = stringResource(Res.string.error_report_recent),
+        noErrors = stringResource(Res.string.error_report_none),
+        logTail = stringResource(Res.string.error_report_log),
+        redactionNote = stringResource(Res.string.error_report_redacted_note),
+    )
+    SettingsGroup(stringResource(Res.string.error_report_group)) {
+        SettingsActionRow(
+            title = stringResource(Res.string.error_report_share),
+            summary = stringResource(Res.string.error_report_sum),
+            onClick = {
+                platform.shareText(
+                    dev.cluvex.zedsecure.core.ErrorReport.fromLogBus(AppInfo.versionName, labels),
+                )
+            },
+        )
+        SettingsActionRow(
+            title = stringResource(Res.string.error_report_copy),
+            summary = stringResource(Res.string.error_report_sum),
+            onClick = {
+                platform.copyToClipboard(
+                    dev.cluvex.zedsecure.core.ErrorReport.fromLogBus(AppInfo.versionName, labels),
+                )
+                platform.toast(copied)
             },
         )
     }

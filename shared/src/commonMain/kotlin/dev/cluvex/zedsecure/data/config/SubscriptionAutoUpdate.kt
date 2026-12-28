@@ -24,7 +24,7 @@ object SubscriptionAutoUpdate {
         sort = settings.autoSortAfterTest,
         concurrency = settings.realPingConcurrency,
         delayUrl = settings.delayTestUrl,
-        detectCountry = settings.detectServerLocation,
+        detectCountry = settings.autoGeolocation && settings.detectServerLocation,
     )
 
     suspend fun runDue(repository: ConfigRepository, settings: AppSettings): Int = lock.withLock {

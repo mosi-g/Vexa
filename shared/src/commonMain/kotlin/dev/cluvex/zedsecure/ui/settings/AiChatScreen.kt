@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.cluvex.zedsecure.core.trimToLast
 import dev.cluvex.zedsecure.domain.ai.AiAgent
 import dev.cluvex.zedsecure.domain.ai.AiAppBridge
 import dev.cluvex.zedsecure.domain.ai.AiClient
@@ -61,6 +62,10 @@ import dev.cluvex.zedsecure.shared.resources.ai_intro_readonly
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import dev.cluvex.zedsecure.ui.platform.mouseDragScrollVertical
+
+private const val MAX_HISTORY_TURNS = 100
+
+private const val MAX_STEPS = 64
 
 private class AiQuestion(val tool: String, val server: String?) {
     val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
@@ -196,6 +201,7 @@ fun AiChatScreen(
                                 is AiAgent.Step.Failed -> steps += "✕ ${step.message}"
                                 else -> Unit
                             }
+                            steps.trimToLast(MAX_STEPS)
                         }
                         }.getOrElse { e ->
                             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -206,6 +212,11 @@ fun AiChatScreen(
                             )
                         }
                         history.addAll(produced)
+                        // Bounded: the whole history is resent to
+                        // the model on every ask, so an endless
+                        // chat grows RAM and token cost without
+                        // limit. Keep the most recent turns.
+                        history.trimToLast(MAX_HISTORY_TURNS)
                         steps.clear()
                         busy = false
                     }

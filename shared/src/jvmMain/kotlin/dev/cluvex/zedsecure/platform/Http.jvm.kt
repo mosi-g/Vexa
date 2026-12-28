@@ -34,8 +34,20 @@ internal actual fun httpGetResponse(
     connectTimeoutMs: Int,
     readTimeoutMs: Int,
 ): HttpTextResponse {
-    if (socksPort != null && JvmRuntime.resolvesThroughProxy) {
-        val response = rawHttpViaSocks("GET", url, mapOf("User-Agent" to userAgent), null, socksPort, connectTimeoutMs, readTimeoutMs)
+    // Callers are the user-entered subscription URL and the DoH
+    // test URL. On Android an explicit http:// URL goes through
+    // the raw client: the Network Security Config forbids cleartext
+    // in the platform stack and arbitrary subscription hosts cannot
+    // be allowlisted in that static config, so this is the one
+    // deliberate, documented cleartext path (the user typed http://
+    // themselves; the UI strings warn about it). https URLs keep
+    // using the platform stack on Android, where a redirect down
+    // to http:// is blocked by the NSC instead of followed.
+    val explicitHttp = url.startsWith("http://", ignoreCase = true)
+    if ((socksPort != null && JvmRuntime.resolvesThroughProxy) ||
+        (JvmRuntime.android && explicitHttp)
+    ) {
+        val response = rawHttp("GET", url, mapOf("User-Agent" to userAgent), null, socksPort, connectTimeoutMs, readTimeoutMs)
         if (response.code !in 200..299) throw IllegalStateException("HTTP ${response.code}")
         return HttpTextResponse(response.code, response.body, response.headers)
     }

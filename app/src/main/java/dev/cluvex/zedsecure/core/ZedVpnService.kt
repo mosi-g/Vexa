@@ -89,6 +89,13 @@ class ZedVpnService : VpnService() {
     private var outerDnsTunnel: DnsTunnelController? = null
     private var crossOuterKind: String? = null
     private var crossInnerKind: String? = null
+    private var crossOuterName: String = ""
+    private var crossInnerName: String = ""
+
+    // True for proxy/cross/over-Aether chain sessions: one hop
+    // failing holds traffic and retries (like the kill switch)
+    // instead of tearing the session down to a direct connection.
+    @Volatile private var chainSession = false
     @Volatile private var carrierOnFront = false
 
     @Volatile private var userStop = false
@@ -128,6 +135,46 @@ class ZedVpnService : VpnService() {
     @Volatile private var swappingCore = false
 
     private val startLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Start-generation token. Every start intent (UI/tile command,
+     * always-on/widget planning, kill-switch retry) claims a new
+     * generation; a stop invalidates the current one. Async
+     * completions (a plan that took 45s, an engine that came up
+     * late) must present the generation they were claimed under:
+     * if a newer intent or a stop superseded them, they neither
+     * start a tunnel nor touch the newer session's state. This
+     * complements startMark/stopRequests, which only distinguish
+     * "stopped since" and cannot tell two starts apart — a stale
+     * retry plan used to become legitimate again the moment a
+     * manual start reset startMark.
+     */
+    private val startGeneration = java.util.concurrent.atomic.AtomicInteger()
+
+    @Volatile private var tunnelGeneration = 0
+
+    /** Identity of the last tunnel actually started, for dedupe. */
+    @Volatile private var lastStartKey: String? = null
+
+    private fun claimStart(fromRetry: Boolean = false): Int {
+        // A manual/always-on intent supersedes a pending
+        // kill-switch retry; the retry's own claim must not cancel
+        // the job it is running in.
+        if (!fromRetry) {
+            retryJob?.cancel()
+            retryJob = null
+        }
+        attemptJob?.cancel()
+        attemptJob = null
+        startMark = stopRequests.get()
+        return startGeneration.incrementAndGet()
+    }
+
+    private fun isCurrentStart(generation: Int): Boolean =
+        !sealed && generation == startGeneration.get() && stopRequests.get() == startMark
+
+    private fun startKeyOf(configJson: String, kind: String, socksPort: Int, proxyOnly: Boolean): String =
+        "$kind|$proxyOnly|$socksPort|${configJson.length}|${configJson.hashCode()}"
 
     private var hevIpv4: String = VpnInterfaceAddress.Option2.ipv4Client
     private var hevIpv6: String? = null
@@ -190,6 +237,7 @@ class ZedVpnService : VpnService() {
                 kind = intent.getStringExtra(VpnManager.EXTRA_KIND) ?: VpnManager.KIND_XRAY
                 engineName = intent.getStringExtra(VpnManager.EXTRA_ENGINE) ?: dev.cluvex.zedsecure.domain.config.VpnProfile.ENGINE_XRAY
                 proxyOnly = intent.getBooleanExtra(VpnManager.EXTRA_PROXY_ONLY, false)
+                chainSession = intent.getBooleanExtra(VpnManager.EXTRA_CHAIN, false)
                 if (config.isNullOrBlank()) {
                     VpnManager.onError(getString(R.string.engine_missing_config))
                     stopForeground(Service.STOP_FOREGROUND_REMOVE)
@@ -197,17 +245,39 @@ class ZedVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
 
+                // Duplicate start (double-tap, tile + UI, widget +
+                // UI) for the session already connecting/connected:
+                // restarting the same tunnel only drops traffic.
+                // A server switch stops first, so it never hits this.
+                val startKey = startKeyOf(config, kind, socksPort, proxyOnly)
+                if (startKey == lastStartKey && VpnManager.status.value.state.isActive) {
+                    LogBus.append("I/Duplicate start for the live session ignored")
+                    return START_STICKY
+                }
+
                 if (Ikev2Controller.isActive) Ikev2Controller.stop(this)
 
                 resetSessionState()
                 stage = VpnNotifications.Stage.Preparing
-                startMark = stopRequests.get()
+                val generation = claimStart()
                 startInForeground(connectingNotification())
                 scope.launch {
                     startLock.withLock {
+                        if (!isCurrentStart(generation)) {
+                            LogBus.append("I/Superseded start dropped before it reached the tunnel")
+                            return@withLock
+                        }
                         awaitTeardown()
-                        if (tun != null) stopEngines()
-                        startTunnel(config, socksPort, kind)
+                        // Stop leftover engines even with no TUN:
+                        // a proxy-only session has cores but no
+                        // interface, and leaving them up runs two
+                        // cores at once. Only when something is
+                        // actually running, though: stopEngines
+                        // also disconnects hide.me sessions, and
+                        // after a stop-then-plan the only session
+                        // registered is the new one about to start.
+                        if (enginesRunning()) stopEngines()
+                        startTunnel(config, socksPort, kind, generation)
                     }
                 }
             }
@@ -237,13 +307,18 @@ class ZedVpnService : VpnService() {
         sessionIntent = !allowProxyOnly ||
             container.settingsRepository.settings.value.runMode != dev.cluvex.zedsecure.domain.model.RunMode.ProxyOnly
         val activeProfile = container.configRepository.activeProfile()
+        chainSession = activeProfile?.isProxyChain == true || activeProfile?.isCrossChain == true
         remark = activeProfile?.name.orEmpty()
         kind = VpnManager.KIND_XRAY
         engineName = activeProfile?.engineLabel ?: dev.cluvex.zedsecure.domain.config.VpnProfile.ENGINE_XRAY
         proxyOnly = false
         stage = VpnNotifications.Stage.Preparing
-        val mark = stopRequests.get()
-        startMark = mark
+        val generation = claimStart()
+        // Visible (and traffic-blocking) from the claim, not from
+        // the end of planning: while planning ran with the state
+        // still Idle, a second widget/tile/UI start planned in
+        // parallel and both tunnels raced.
+        VpnManager.onStarting(remark)
 
         startInForeground(connectingNotification())
         scope.launch {
@@ -253,16 +328,16 @@ class ZedVpnService : VpnService() {
             val deferred = async(Dispatchers.IO) {
                 StartPlanner(this@ZedVpnService).planActive(allowProxyOnly)
             }
-            val plan = withTimeoutOrNull(45_000L) { deferred.await() }
+            val plan = withTimeoutOrNull(PLAN_TIMEOUT_MS) { deferred.await() }
             if (plan == null) {
                 deferred.cancel()
-                if (stopRequests.get() == mark) {
+                if (isCurrentStart(generation)) {
                     VpnManager.onError(getString(R.string.plan_timeout))
                     stopEverything()
                 }
                 return@launch
             }
-            if (stopRequests.get() != mark) return@launch
+            if (!isCurrentStart(generation)) return@launch
             when (plan) {
                 is StartPlanner.Plan.Start -> {
                     if (!plan.proxyOnly && runCatching { prepare(this@ZedVpnService) != null }.getOrDefault(true)) {
@@ -270,32 +345,47 @@ class ZedVpnService : VpnService() {
                         stopEverything()
                         return@launch
                     }
-                    VpnManager.onStarting(plan.remark)
-                    remark = plan.remark
-                    kind = plan.kind
-                    engineName = plan.engine
-                    proxyOnly = plan.proxyOnly
-                    startTunnel(plan.configJson, plan.socksPort, plan.kind)
+                    startLock.withLock {
+                        if (!isCurrentStart(generation)) return@withLock
+                        awaitTeardown()
+                        if (enginesRunning()) stopEngines()
+                        remark = plan.remark
+                        kind = plan.kind
+                        engineName = plan.engine
+                        proxyOnly = plan.proxyOnly
+                        chainSession = plan.chain
+                        startTunnel(plan.configJson, plan.socksPort, plan.kind, generation)
+                    }
                 }
                 is StartPlanner.Plan.Ikev2 -> {
                     VpnManager.onError(getString(R.string.engine_ikev2_needs_app))
                     stopEverything()
                 }
                 is StartPlanner.Plan.Failure -> {
-                    VpnManager.onError(plan.message)
-                    stopEverything()
+                    // A chain that cannot even be planned (loop,
+                    // missing/incompatible hop) holds traffic with
+                    // the reason shown; it never falls back direct.
+                    if (chainSession && sessionIntent) onTunnelFailed(plan.message)
+                    else {
+                        VpnManager.onError(plan.message)
+                        stopEverything()
+                    }
                 }
             }
         }
     }
 
-    private fun startTunnel(configJson: String, socksPort: Int, kind: String) {
+    private fun startTunnel(configJson: String, socksPort: Int, kind: String, generation: Int) {
         awaitTeardown()
-        if (sealed || stopRequests.get() != startMark) {
-            LogBus.append("I/Disconnect came before the tunnel started; not starting it")
-            VpnManager.onDisconnected(keepError = true)
+        if (!isCurrentStart(generation)) {
+            // Stopped or superseded while planning/queueing. The
+            // newer intent (or the stop) owns the state now; do
+            // not clear it from here.
+            LogBus.append("I/Stale start dropped; a newer session or a stop owns the tunnel")
             return
         }
+        tunnelGeneration = generation
+        lastStartKey = startKeyOf(configJson, kind, socksPort, proxyOnly)
         val settings = SettingsRepository(this).settings.value
         killSwitchEnabled = settings.killSwitch
         sessionIntent = !proxyOnly
@@ -336,8 +426,11 @@ class ZedVpnService : VpnService() {
 
         val dnsInChain = kind == VpnManager.KIND_DNS_TUNNEL || kind == VpnManager.KIND_MASTERDNS ||
             (kind == VpnManager.KIND_CROSS_CHAIN && crossChainHasDnsTunnel(configJson))
-        val tunMtu = if (dnsInChain) 1280
-        else settings.vpnMtu.coerceIn(1000, 9000)
+        val tunMtu = dev.cluvex.zedsecure.domain.config.DnsMtuValidation.effectiveTunMtu(
+            settings.vpnMtu,
+            chain = chainSession || kind == VpnManager.KIND_CROSS_CHAIN,
+            dnsTunnel = dnsInChain,
+        )
 
         val bypassLan = shouldBypassLan(settings, configJson, kind)
 
@@ -429,6 +522,7 @@ class ZedVpnService : VpnService() {
             val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 controller.start(settings) && controller.awaitListening()
             }
+            if (wsTunnel !== controller) return@launch
             if (!ready) {
                 VpnManager.onError(getString(R.string.wstunnel_failed))
                 stopEverything(); return@launch
@@ -456,6 +550,7 @@ class ZedVpnService : VpnService() {
             VpnManager.onError(getString(R.string.engine_invalid_config_ssh))
             stopEverything(); return
         }
+        armConnectDeadline("SSH", SSH_CONNECT_TIMEOUT_MS) { !connected }
         scope.launch {
             val controller = SshController(
                 profile = sshProfile,
@@ -466,6 +561,7 @@ class ZedVpnService : VpnService() {
             )
             ssh = controller
             val port = controller.start()
+            if (ssh !== controller) return@launch
             if (port < 0) {
                 VpnManager.onError(engineFailed(R.string.engine_failed_ssh, controller.lastError))
                 stopEverything(); return@launch
@@ -476,16 +572,19 @@ class ZedVpnService : VpnService() {
 
     private fun startTor(settings: AppSettings, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
         val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
+        val generation = tunnelGeneration
         val torPort = LocalPortPicker.pick(LocalPorts.TOR_SOCKS)
         val controller = dev.cluvex.zedsecure.core.tor.TorController(
             context = this,
             settings = settings,
             onBootstrapped = {
-                if (bridged.compareAndSet(false, true)) bridgeEngine(descriptor, torPort, tunMtu, onion = true)
+                if (generation == startGeneration.get() &&
+                    bridged.compareAndSet(false, true)
+                ) bridgeEngine(descriptor, torPort, tunMtu, onion = true)
             },
             onProgress = { pct -> LogBus.append("I/Tor bootstrap $pct%") },
             onStopped = { reason ->
-                onTunnelFailed(reason)
+                if (generation == startGeneration.get()) onTunnelFailed(reason)
             },
             socksPort = torPort,
         )
@@ -658,6 +757,7 @@ class ZedVpnService : VpnService() {
     }
 
     private fun startOpenConnect(configJson: String, appSettings: AppSettings) {
+        val generation = tunnelGeneration
         VpnManager.setActiveKind(kind)
         val profile = try {
             kotlinx.serialization.json.Json.decodeFromString(
@@ -677,14 +777,18 @@ class ZedVpnService : VpnService() {
             configureBuilder = { b -> b.applyAppRules(appSettings, selfInTunnel = true) },
 
             fallbackDns = appSettings.vpnDns.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() },
-            onUp = { finishConnected() },
-            onDown = { reason -> onTunnelFailed(reason) },
+            onUp = { if (generation == startGeneration.get()) finishConnected() },
+            onDown = { reason ->
+                if (generation == startGeneration.get()) onTunnelFailed(reason)
+            },
         )
         openConnect = controller
         if (!controller.start()) stopEverything()
+        else armConnectDeadline("OpenConnect", OPENCONNECT_CONNECT_TIMEOUT_MS) { !connected }
     }
 
     private fun startSingBox(configJson: String, appSettings: AppSettings) {
+        val generation = tunnelGeneration
         VpnManager.setActiveKind(kind)
         advance(VpnNotifications.Stage.Engine)
         val engine = SingBoxEngine(
@@ -692,21 +796,26 @@ class ZedVpnService : VpnService() {
             session = remark,
             settings = appSettings,
             onLog = { LogBus.append(it) },
-            onStopped = { reason -> onTunnelFailed(reason) },
+            onStopped = { reason ->
+                if (generation == startGeneration.get()) onTunnelFailed(reason)
+            },
         )
         singBox = engine
         singBoxLastUp = 0L
         singBoxLastDown = 0L
         val securedJson = localAuth?.let { dev.cluvex.zedsecure.domain.config.LocalProxyAuth.secureSingBox(configJson, it) } ?: configJson
+        armConnectDeadline("sing-box", SINGBOX_START_TIMEOUT_MS) { !connected }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 engine.start(securedJson)
             } catch (e: Exception) {
+                if (singBox !== engine) return@launch
                 Log.e(TAG, "sing-box failed to start", e)
                 VpnManager.onError(engineFailed(R.string.engine_singbox_failed, e.message))
                 stopEverything()
                 return@launch
             }
+            if (singBox !== engine) return@launch
             VpnManager.activeSocksPort = dev.cluvex.zedsecure.domain.config.SingBoxConfigs.localPortOf(configJson)
             advance(VpnNotifications.Stage.Tunnel)
             finishConnected()
@@ -736,7 +845,7 @@ class ZedVpnService : VpnService() {
         sessionIntent = false
         VpnManager.setActiveKind(kind)
         val dns = kind == VpnManager.KIND_DNS_TUNNEL || kind == VpnManager.KIND_MASTERDNS
-        val mtu = if (dns) 1280 else settings.vpnMtu.coerceIn(1000, 9000)
+        val mtu = dev.cluvex.zedsecure.domain.config.DnsMtuValidation.effectiveTunMtu(settings.vpnMtu, chain = false, dnsTunnel = dns)
         when (kind) {
             VpnManager.KIND_PSIPHON -> startPsiphon(configJson, null, mtu)
             VpnManager.KIND_DNS_TUNNEL -> startDnsTunnel(configJson, null, mtu, settings)
@@ -767,13 +876,13 @@ class ZedVpnService : VpnService() {
     }
 
     private fun vpnDnsServers(value: String, ipv6: Boolean): List<String> =
-        value.split(',', ' ', '\n', ';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && XrayJsonBuilder.isIpLiteral(it) }
-            .filter { ipv6 || !it.contains(':') }
-            .distinct()
+        dev.cluvex.zedsecure.domain.config.DnsMtuValidation.sanitizeDnsServers(value, ipv6)
 
     private fun startXray(configJson: String, preferredPort: Int, descriptor: ParcelFileDescriptor, tunMtu: Int) {
+        if (tun !== descriptor) {
+            LogBus.append("I/Stale Xray start dropped; its TUN is no longer the live one")
+            return
+        }
         val socksPort = freePairFor(preferredPort)
         if (!XrayController.start(ported(configJson, socksPort))) {
             VpnManager.onError(coreStartError())
@@ -1232,19 +1341,23 @@ class ZedVpnService : VpnService() {
     private fun startPsiphon(configJson: String, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
         val socksPort = java.util.concurrent.atomic.AtomicInteger(0)
         val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
+        val generation = tunnelGeneration
         val controller = PsiphonController(
             service = this,
             configJson = configJson,
             onSocksPort = { port -> socksPort.set(port) },
             onEstablished = {
-                if (bridged.compareAndSet(false, true)) bridgeEngine(descriptor, socksPort.get(), tunMtu)
+                if (generation == startGeneration.get() &&
+                    bridged.compareAndSet(false, true)
+                ) bridgeEngine(descriptor, socksPort.get(), tunMtu)
             },
             onStopped = { reason ->
-                onTunnelFailed(reason)
+                if (generation == startGeneration.get()) onTunnelFailed(reason)
             },
         )
         psiphon = controller
         if (!controller.start()) stopEverything()
+        else armConnectDeadline("Psiphon", PSIPHON_CONNECT_TIMEOUT_MS) { !bridged.get() }
     }
 
     private fun bridgeEngine(
@@ -1255,8 +1368,24 @@ class ZedVpnService : VpnService() {
         unreachable: Int? = null,
         udp: Boolean = false,
     ) {
+        if (descriptor != null && tun !== descriptor) {
+            // Engine from a superseded session came up late:
+            // bridging it would restart the front core under the
+            // live session. Drop it without touching state.
+            LogBus.append("I/Stale engine bridge dropped; its TUN is no longer the live one")
+            return
+        }
         if (enginePort <= 0) {
-            VpnManager.onError(getString(R.string.crosschain_inner_failed))
+            VpnManager.onError(
+                if (kind == VpnManager.KIND_CROSS_CHAIN) {
+                    getString(
+                        R.string.chain_exit_failed,
+                        crossInnerName.ifBlank { engineLabel(crossInnerKind) },
+                    )
+                } else {
+                    getString(R.string.crosschain_inner_failed)
+                },
+            )
             stopEverything(); return
         }
         val front = runCatching { StartPlanner(this).engineFront(enginePort, onion, udp) }
@@ -1286,6 +1415,10 @@ class ZedVpnService : VpnService() {
         tunMtu: Int,
         pipeline: Boolean = false,
     ): Boolean {
+        if (tun !== descriptor) {
+            LogBus.append("I/Stale TUN bridge dropped; a newer session owns the interface")
+            return false
+        }
         advance(VpnNotifications.Stage.Engine)
 
         val startHev = {
@@ -1411,6 +1544,14 @@ class ZedVpnService : VpnService() {
     }
 
     private fun finishConnected() {
+        if (tunnelGeneration != startGeneration.get()) {
+            // An engine from a superseded session came up late.
+            // The newer session owns the TUN and the state; this
+            // completion must neither mark it connected nor tear
+            // it down (dropLateStart would close its TUN).
+            LogBus.append("I/Late engine completion from a superseded session ignored")
+            return
+        }
         if (sealed || stopRequests.get() != startMark) {
             dropLateStart()
             return
@@ -1661,7 +1802,29 @@ class ZedVpnService : VpnService() {
                         engineAlive(crossInnerKind, outer = false) && engineAlive(crossOuterKind, outer = true)
                     else -> swappingCore || XrayController.isRunning
                 }
-                if (!running) { onTunnelFailed(null); break }
+                if (!running) {
+                    onTunnelFailed(
+                        if (kind == VpnManager.KIND_CROSS_CHAIN) {
+                            val outerAlive = engineAlive(crossOuterKind, outer = true)
+                            if (!outerAlive) {
+                                getString(
+                                    R.string.chain_carrier_failed,
+                                    crossOuterName.ifBlank { engineLabel(crossOuterKind) },
+                                )
+                            } else {
+                                getString(
+                                    R.string.chain_exit_failed,
+                                    crossInnerName.ifBlank { engineLabel(crossInnerKind) },
+                                )
+                            }
+                        } else if (chainSession) {
+                            getString(R.string.chain_failed, remark)
+                        } else {
+                            null
+                        },
+                    )
+                    break
+                }
                 val now = android.os.SystemClock.elapsedRealtime()
                 val spanMs = (now - lastTickAt).coerceAtLeast(1L)
                 lastTickAt = now
@@ -1938,6 +2101,16 @@ class ZedVpnService : VpnService() {
         }
     }
 
+    /** Whether any engine/core from a previous session is still up. */
+    private fun enginesRunning(): Boolean =
+        psiphon != null || dnsTunnel != null || masterDns != null || tor != null ||
+            aether != null || outerAether != null || lantern != null || outerLantern != null ||
+            geph != null || outerGeph != null || firefox != null || outerFirefox != null ||
+            ssh != null || wsTunnel != null || openConnect != null || singBox != null ||
+            outerPsiphon != null || outerTor != null || outerSsh != null ||
+            outerDnsTunnel != null || rakhshStarted ||
+            XrayController.isRunning || FrontCore.isRunning
+
     private fun stopEngines() {
         geoReloadJob?.cancel()
         geoReloadJob = null
@@ -2003,6 +2176,9 @@ class ZedVpnService : VpnService() {
         connected = false
         connectWhen = 0L
         crossInnerKind = null
+        crossOuterKind = null
+        crossInnerName = ""
+        crossOuterName = ""
         carrierOnFront = false
 
         lastUidRx = -1L
@@ -2037,11 +2213,20 @@ class ZedVpnService : VpnService() {
             LogBus.append("I/A newer session owns the tunnel; the old one is not stopping it")
             return
         }
-        if (!userStop && sessionIntent && !proxyOnly && killSwitchEnabled && ensureKillSwitchTun()) {
+        if (!userStop && sessionIntent && !proxyOnly &&
+            (killSwitchEnabled || chainSession) && ensureKillSwitchTun()
+        ) {
             holdTraffic(null)
             return
         }
         stopRequests.incrementAndGet()
+        // Invalidate any in-flight plan/engine completion, and
+        // reset the session flags so a later failure callback
+        // cannot resurrect a hold for a session that is over.
+        startGeneration.incrementAndGet()
+        lastStartKey = null
+        killSwitchActive = false
+        sessionIntent = false
         latestStopId = lastCommandId
         stopHoldWatch()
         reconnecting = false
@@ -2140,11 +2325,28 @@ class ZedVpnService : VpnService() {
     }
 
     private fun armTorBootstrapDeadline(bridged: java.util.concurrent.atomic.AtomicBoolean) {
+        armConnectDeadline("Tor", TOR_BOOTSTRAP_TIMEOUT_MS) { !bridged.get() }
+    }
+
+    /**
+     * Explicit connect deadline for callback-driven engines that
+     * have no bounded awaitReady of their own. Fires only while
+     * this generation still owns the session and it is still
+     * connecting, so a deadline armed by a superseded session can
+     * never kill its replacement.
+     */
+    private fun armConnectDeadline(label: String, timeoutMs: Long, stillPending: () -> Boolean) {
+        val generation = tunnelGeneration
         scope.launch {
-            kotlinx.coroutines.delay(TOR_BOOTSTRAP_TIMEOUT_MS)
-            if (!bridged.get() && VpnManager.status.value.state.isTransitioning) {
-                LogBus.append("E/Tor bootstrap timed out after ${TOR_BOOTSTRAP_TIMEOUT_MS / 1000}s")
-                onTunnelFailed(getString(R.string.tor_bootstrap_timeout))
+            kotlinx.coroutines.delay(timeoutMs)
+            if (generation == startGeneration.get() && stillPending() &&
+                VpnManager.status.value.state.isTransitioning
+            ) {
+                LogBus.append("E/$label connect timed out after ${timeoutMs / 1000}s")
+                onTunnelFailed(
+                    if (label == "Tor") getString(R.string.tor_bootstrap_timeout)
+                    else getString(R.string.engine_connect_timeout, label),
+                )
             }
         }
     }
@@ -2181,7 +2383,11 @@ class ZedVpnService : VpnService() {
 
     private fun onTunnelFailed(reason: String?) {
         if (userStop || killSwitchActive || swappingCore) return
-        if (killSwitchEnabled && sessionIntent && !proxyOnly && ensureKillSwitchTun()) {
+        // Chain isolation: a failed carrier/hop holds traffic and
+        // retries with the reason shown, exactly like the kill
+        // switch, even when the kill switch itself is off. The
+        // alternative (close the TUN) silently leaks direct.
+        if ((killSwitchEnabled || chainSession) && sessionIntent && !proxyOnly && ensureKillSwitchTun()) {
             holdTraffic(reason)
         } else {
             if (reason != null) VpnManager.onError(reason)
@@ -2198,7 +2404,7 @@ class ZedVpnService : VpnService() {
         connected = false
         stopEngines()
         ensureKillSwitchTun()
-        VpnManager.onError(reason ?: getString(R.string.kill_switch))
+        VpnManager.onError(reason ?: VpnManager.status.value.error ?: getString(R.string.kill_switch))
         runCatching {
             notify(
                 notifications.build(
@@ -2280,37 +2486,58 @@ class ZedVpnService : VpnService() {
         }
     }
 
-    private fun retryFromHold() {
+    private suspend fun retryFromHold() {
         if (userStop || !killSwitchActive || reconnecting) return
+        // A manual/always-on start already claimed the session:
+        // the retry must not plan over it.
+        if (VpnManager.status.value.state.isActive) return
         if (holdWatch != null && holdNetworks.isEmpty()) {
             LogBus.append("I/Kill switch: no network yet; reconnecting once one is back")
             return
         }
         LogBus.append("I/Kill switch: reconnecting")
         reconnecting = true
-        startMark = stopRequests.get()
+        val generation = claimStart(fromRetry = true)
         attemptStartedAt = android.os.SystemClock.elapsedRealtime()
-        attemptJob?.cancel()
         attemptJob = scope.launch {
             delay(RECONNECT_ATTEMPT_MS)
-            if (reconnecting && !connected && !userStop) {
+            if (generation == startGeneration.get() && reconnecting && !connected && !userStop) {
                 LogBus.append("W/Kill switch: the reconnect did not finish in ${RECONNECT_ATTEMPT_MS / 1000}s; trying again")
                 onTunnelFailed(null)
             }
         }
         stage = VpnNotifications.Stage.Preparing
         runCatching { notify(connectingNotification()) }
-        when (val plan = StartPlanner(this).planActive(allowProxyOnly = false)) {
+        // Bounded planning, like every other connect path: this
+        // used to plan inline with no cap, so a hung hide.me
+        // exchange held the reconnect (and the kill-switch TUN)
+        // indefinitely. Abandon the deferred on timeout; the
+        // generation check keeps its result from ever starting.
+        val deferred = async(Dispatchers.IO) {
+            runCatching { StartPlanner(this@ZedVpnService).planActive(allowProxyOnly = false) }
+                .getOrNull()
+        }
+        val plan = withTimeoutOrNull(PLAN_TIMEOUT_MS) { deferred.await() }
+        if (plan == null) deferred.cancel()
+        if (!isCurrentStart(generation)) return
+        when (plan) {
             is StartPlanner.Plan.Start -> {
                 VpnManager.onStarting(plan.remark)
-                remark = plan.remark
-                kind = plan.kind
-                engineName = plan.engine
-                proxyOnly = plan.proxyOnly
-                startTunnel(plan.configJson, plan.socksPort, plan.kind)
+                startLock.withLock {
+                    if (!isCurrentStart(generation)) return@withLock
+                    awaitTeardown()
+                    if (enginesRunning()) stopEngines()
+                    remark = plan.remark
+                    kind = plan.kind
+                    engineName = plan.engine
+                    proxyOnly = plan.proxyOnly
+                    chainSession = plan.chain
+                    startTunnel(plan.configJson, plan.socksPort, plan.kind, generation)
+                }
             }
             is StartPlanner.Plan.Ikev2 -> holdTraffic(getString(R.string.engine_ikev2_needs_app))
             is StartPlanner.Plan.Failure -> holdTraffic(plan.message)
+            null -> holdTraffic(getString(R.string.plan_timeout))
         }
     }
 
@@ -2326,19 +2553,27 @@ class ZedVpnService : VpnService() {
             sealed = true
         }
         if (current === this) current = null
+        startGeneration.incrementAndGet()
+        lastStartKey = null
+        killSwitchActive = false
+        sessionIntent = false
+        reconnecting = false
+        stopHoldWatch()
         runCatching { getSystemService(NotificationManager::class.java)?.cancel(VpnNotifications.NOTIFICATION_ID) }
         val leftover = tun
-        if (leftover != null) {
-            tun = null
-            connected = false
-            VpnManager.onDisconnected(keepError = true)
-            beginTeardown()
-            runTeardown { teardown(leftover) }
-        }
+        tun = null
+        connected = false
+        if (leftover != null) VpnManager.onDisconnected(keepError = true)
+        // Always tear the engines down, not only when a TUN is
+        // left: a proxy-only session has running cores and no TUN,
+        // and destroying the service used to orphan them.
+        beginTeardown()
+        runTeardown { teardown(leftover) }
         if (VpnSocketGuard.service === this) VpnSocketGuard.service = null
         VpnManager.onAppForegrounded = null
         unwatchScreen()
         XrayController.onCoreShutdown = null
+        FrontCore.onLost = null
         scope.cancel()
         super.onDestroy()
     }
@@ -2397,16 +2632,45 @@ class ZedVpnService : VpnService() {
         val outerConfig = parsed.optString("outer")
         crossInnerKind = innerKind
         crossOuterKind = outerKind
+        crossInnerName = parsed.optString("innerName")
+        crossOuterName = parsed.optString("outerName")
+        chainSession = true
         Log.i(TAG, "cross chain: $innerKind through $outerKind")
 
-        startCrossOuter(outerKind, outerConfig, settings) { carrierPort ->
-            if (carrierPort <= 0) {
-                VpnManager.onError(getString(R.string.crosschain_outer_failed))
-                stopEverything()
-            } else {
-                Log.i(TAG, "cross chain: carrier up on $carrierPort")
-                startCrossInner(innerKind, innerConfig, carrierPort, descriptor, tunMtu, settings)
+        // A carrier engine throwing here must fail the chain, not
+        // crash the process: hold traffic, show the hop, retry.
+        runCatching {
+            startCrossOuter(outerKind, outerConfig, settings) { carrierPort ->
+                if (carrierPort <= 0) {
+                    onTunnelFailed(
+                        getString(
+                            R.string.chain_carrier_failed,
+                            crossOuterName.ifBlank { engineLabel(outerKind) },
+                        ),
+                    )
+                } else {
+                    Log.i(TAG, "cross chain: carrier up on $carrierPort")
+                    runCatching {
+                        startCrossInner(innerKind, innerConfig, carrierPort, descriptor, tunMtu, settings)
+                    }.onFailure { e ->
+                        Log.e(TAG, "cross chain inner failed to start", e)
+                        onTunnelFailed(
+                            getString(
+                                R.string.chain_exit_failed,
+                                crossInnerName.ifBlank { engineLabel(innerKind) },
+                            ),
+                        )
+                    }
+                }
             }
+        }.onFailure { e ->
+            Log.e(TAG, "cross chain carrier failed to start", e)
+            onTunnelFailed(
+                getString(
+                    R.string.chain_carrier_failed,
+                    crossOuterName.ifBlank { engineLabel(outerKind) },
+                ),
+            )
         }
     }
 
@@ -2468,8 +2732,10 @@ class ZedVpnService : VpnService() {
                     if (port > 0) {
                         onReady(port)
                     } else {
-                        VpnManager.onError(engineFailed(R.string.crosschain_outer_failed, c.lastError))
-                        stopEverything()
+                        onTunnelFailed(
+                            engineFailed(R.string.crosschain_outer_failed, c.lastError) +
+                                " (" + crossOuterName.ifBlank { engineLabel(outerKind) } + ")",
+                        )
                     }
                 }
             }
@@ -2572,8 +2838,10 @@ class ZedVpnService : VpnService() {
                     if (port > 0) {
                         bridgeEngine(descriptor, port, tunMtu)
                     } else {
-                        VpnManager.onError(engineFailed(R.string.crosschain_inner_failed, c.lastError))
-                        stopEverything()
+                        onTunnelFailed(
+                            engineFailed(R.string.crosschain_inner_failed, c.lastError) +
+                                " (" + crossInnerName.ifBlank { engineLabel(innerKind) } + ")",
+                        )
                     }
                 }
             }
@@ -2592,7 +2860,14 @@ class ZedVpnService : VpnService() {
                     socksPort = torPort,
                 )
                 tor = c
-                if (!c.start()) stopEverything() else armTorBootstrapDeadline(bridged)
+                if (!c.start()) {
+                    onTunnelFailed(
+                        getString(
+                            R.string.chain_exit_failed,
+                            crossInnerName.ifBlank { engineLabel(innerKind) },
+                        ),
+                    )
+                } else armTorBootstrapDeadline(bridged)
             }
             VpnManager.KIND_PSIPHON -> {
                 val patched = runCatching {
@@ -2612,7 +2887,14 @@ class ZedVpnService : VpnService() {
                     onStopped = { reason -> onTunnelFailed(reason) },
                 )
                 psiphon = c
-                if (!c.start()) stopEverything()
+                if (!c.start()) {
+                    onTunnelFailed(
+                        getString(
+                            R.string.chain_exit_failed,
+                            crossInnerName.ifBlank { engineLabel(innerKind) },
+                        ),
+                    )
+                }
             }
 
             else -> {
@@ -2632,7 +2914,12 @@ class ZedVpnService : VpnService() {
                     VpnManager.activeSocksPort = port
                     finishConnected()
                 } else {
-                    stopEverything()
+                    onTunnelFailed(
+                        getString(
+                            R.string.chain_exit_failed,
+                            crossInnerName.ifBlank { engineLabel(innerKind) },
+                        ),
+                    )
                 }
             }
         }
@@ -2669,7 +2956,40 @@ class ZedVpnService : VpnService() {
 
         private const val MASTERDNS_MAX_WAIT_MS = 300_000L
 
+        // ---- Connect deadlines, per engine ----
+        // Planning (every path: UI, tile, always-on, retry) is
+        // capped at PLAN_TIMEOUT_MS. Engine start/connect is then
+        // bounded per engine, here or in its controller:
+        //   Xray/front  synchronous startLoop (no async wait)
+        //   sing-box    SINGBOX_START_TIMEOUT_MS (deadline job)
+        //   SSH         SSH_CONNECT_TIMEOUT_MS (JSch connect is
+        //               itself capped at 30s inside SshController)
+        //   Tor         TOR_BOOTSTRAP_TIMEOUT_MS
+        //   Psiphon     PSIPHON_CONNECT_TIMEOUT_MS
+        //   OpenConnect OPENCONNECT_CONNECT_TIMEOUT_MS (includes
+        //               interactive auth/SSO time)
+        //   Rakhsh      RAKHSH_READY_BUDGET_MS
+        //   DNS tunnel  90s core-ready budget in its controller
+        //   MasterDNS   MASTERDNS_IDLE/MAX_WAIT below
+        //   Aether      profile readyBudgetMs (45s..300s by scan)
+        //   Lantern     90s ready budget in its controller
+        //   Geph        90s ready budget in its controller
+        //   Firefox     traffic-proof verify in its controller
+        //   wstunnel    15s listen wait in its controller
+        //   IKEv2       45s in Ikev2Controller
+        // A kill-switch reconnect attempt as a whole is bounded
+        // by RECONNECT_ATTEMPT_MS above.
+        private const val PLAN_TIMEOUT_MS = 45_000L
+
         private const val TOR_BOOTSTRAP_TIMEOUT_MS = 120_000L
+
+        private const val PSIPHON_CONNECT_TIMEOUT_MS = 180_000L
+
+        private const val OPENCONNECT_CONNECT_TIMEOUT_MS = 300_000L
+
+        private const val SINGBOX_START_TIMEOUT_MS = 60_000L
+
+        private const val SSH_CONNECT_TIMEOUT_MS = 60_000L
 
         private const val RAKHSH_READY_BUDGET_MS = 60_000L
 

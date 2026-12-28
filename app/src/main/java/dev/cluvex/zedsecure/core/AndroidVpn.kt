@@ -13,6 +13,7 @@ object AndroidVpn {
         kind: String = VpnManager.KIND_XRAY,
         engine: String = dev.cluvex.zedsecure.domain.config.VpnProfile.ENGINE_XRAY,
         proxyOnly: Boolean = false,
+        chain: Boolean = false,
     ) {
         VpnManager.onStarting(remark)
 
@@ -33,6 +34,7 @@ object AndroidVpn {
             putExtra(VpnManager.EXTRA_KIND, kind)
             putExtra(VpnManager.EXTRA_ENGINE, engine)
             putExtra(VpnManager.EXTRA_PROXY_ONLY, proxyOnly)
+            putExtra(VpnManager.EXTRA_CHAIN, chain)
         }
         ContextCompat.startForegroundService(context, intent)
     }
