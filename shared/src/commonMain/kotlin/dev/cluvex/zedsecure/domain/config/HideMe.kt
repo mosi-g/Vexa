@@ -223,8 +223,15 @@ class HideMeApi {
         headers: Map<String, String>,
         body: String?,
     ): dev.cluvex.zedsecure.platform.HttpTextResponse {
+        // Explicit short timeouts: httpJson defaults to a 180s
+        // read timeout, and this call sits on the connect path
+        // (guest recreation during planning) — on a filtered
+        // network that held the connect button for minutes.
         try {
-            return httpJson(method, url, headers, body)
+            return httpJson(
+                method, url, headers, body,
+                connectTimeoutMs = 10_000, readTimeoutMs = 15_000,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -233,7 +240,11 @@ class HideMeApi {
                     HideMeError.BOOTSTRAP, 0, e.message ?: "api.hide.me unreachable",
                 )
             return try {
-                httpJson(method, url, headers, body, socksPort = socks)
+                httpJson(
+                    method, url, headers, body,
+                    connectTimeoutMs = 10_000, readTimeoutMs = 15_000,
+                    socksPort = socks,
+                )
             } catch (e2: CancellationException) {
                 throw e2
             } catch (e2: Exception) {

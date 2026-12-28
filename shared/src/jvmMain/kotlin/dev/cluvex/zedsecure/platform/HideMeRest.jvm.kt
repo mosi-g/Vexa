@@ -107,8 +107,12 @@ internal actual suspend fun hideMeRestPost(
     }
 }
 
-private const val CONNECT_TIMEOUT_MS = 15_000
-private const val READ_TIMEOUT_MS = 30_000
+// Short on purpose: restCall tries up to four combinations
+// (432/430, direct/SOCKS) on the connect path, so per-attempt
+// timeouts multiply. 8s/15s still leaves ample room for a TLS
+// handshake and a small JSON reply on a slow link.
+private const val CONNECT_TIMEOUT_MS = 8_000
+private const val READ_TIMEOUT_MS = 15_000
 
 @Volatile
 private var cachedContext: SSLContext? = null

@@ -26,6 +26,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -232,7 +234,21 @@ class ZedVpnService : VpnService() {
 
         startInForeground(connectingNotification())
         scope.launch {
-            val plan = StartPlanner(this@ZedVpnService).planActive(allowProxyOnly)
+            // Bounded planning (hide.me key exchange is blocking
+            // network IO): abandon on timeout so always-on/tile
+            // starts cannot sit in Connecting forever.
+            val deferred = async(Dispatchers.IO) {
+                StartPlanner(this@ZedVpnService).planActive(allowProxyOnly)
+            }
+            val plan = withTimeoutOrNull(45_000L) { deferred.await() }
+            if (plan == null) {
+                deferred.cancel()
+                if (stopRequests.get() == mark) {
+                    VpnManager.onError(getString(R.string.plan_timeout))
+                    stopEverything()
+                }
+                return@launch
+            }
             if (stopRequests.get() != mark) return@launch
             when (plan) {
                 is StartPlanner.Plan.Start -> {

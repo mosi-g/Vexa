@@ -19,6 +19,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 
 class ZedTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -75,9 +77,15 @@ class ZedTileService : TileService() {
             return
         }
         scope.launch {
-            val plan = runCatching {
-                kotlinx.coroutines.withContext(Dispatchers.IO) { StartPlanner(this@ZedTileService).plan(profile) }
-            }.getOrNull()
+            // Bounded like the in-app connect path: planning can
+            // do blocking network work (hide.me key exchange)
+            // that cancellation cannot interrupt, so abandon the
+            // deferred on timeout instead of hanging the tile.
+            val deferred = async(Dispatchers.IO) {
+                runCatching { StartPlanner(this@ZedTileService).plan(profile) }.getOrNull()
+            }
+            val plan = withTimeoutOrNull(45_000L) { deferred.await() }
+            if (plan == null) deferred.cancel()
             val started = plan is StartPlanner.Plan.Start && runCatching {
                 AndroidVpn.start(
                     this@ZedTileService,

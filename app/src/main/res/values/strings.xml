@@ -95,6 +95,7 @@
     <string name="qr_scan_chunk_progress">Part %1$d of %2$d. Hold still for the rest.</string>
     <string name="tile_label">ZedSecure VPN</string>
     <string name="switch_server_timeout">Could not switch server. The previous connection did not stop.</string>
+    <string name="plan_timeout">Connecting took too long and was cancelled. Check the network, or connect with another server first, then try again.</string>
     <string name="engine_failed_with_reason">%1$s: %2$s</string>
     <string name="engine_failed_ssh">SSH failed to connect</string>
     <string name="engine_failed_dnstunnel">DNS tunnel failed to start</string>

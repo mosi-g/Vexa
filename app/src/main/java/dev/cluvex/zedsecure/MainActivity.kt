@@ -20,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,7 +52,16 @@ class MainActivity : ComponentActivity() {
 
     private val planner by lazy { StartPlanner(this) }
 
-    private var planning = false
+    // Planning a start can do network work (hide.me exchanges
+    // WireGuard keys over REST before the tunnel exists). It must
+    // never latch the connect button: the job is stored so a
+    // second press or a server switch cancels it, a generation
+    // token keeps a superseded plan from starting the VPN or
+    // clearing a newer plan's state, and a timeout bounds how
+    // long the button stays in Connecting even if the underlying
+    // blocking socket work ignores cancellation.
+    private var planningJob: Job? = null
+    private var planningGeneration = 0
 
     private val vpnPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -59,6 +70,7 @@ class MainActivity : ComponentActivity() {
             if (result.resultCode == RESULT_OK && start != null) {
                 AndroidVpn.start(this, start.configJson, start.remark, start.socksPort, start.kind, start.engine)
             } else if (result.resultCode != RESULT_OK) {
+                VpnManager.onDisconnected()
                 toast(getString(R.string.vpn_permission_denied))
             }
         }
@@ -402,9 +414,21 @@ class MainActivity : ComponentActivity() {
 
     private val switchStopTimeoutMs = 8_000L
 
+    private val PLAN_TIMEOUT_MS = 45_000L
+
     private val switchSettleMs = 350L
 
     private fun switchActiveServer() {
+        if (planningJob?.isActive == true) {
+            // The user picked another server while the previous
+            // pick was still being planned (hide.me key exchange
+            // can take a while on a filtered network). Drop the
+            // stale plan instead of letting it latch the button,
+            // and carry the connect intent to the new pick.
+            cancelPlanning()
+            toggleConnection()
+            return
+        }
         if (!VpnManager.status.value.state.isActive) return
         lifecycleScope.launch {
             toggleConnection()
@@ -422,7 +446,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun cancelPlanning() {
+        planningGeneration++
+        planningJob?.cancel()
+        planningJob = null
+        if (VpnManager.status.value.state.isTransitioning) {
+            VpnManager.onDisconnected()
+        }
+    }
+
     private fun toggleConnection() {
+        // A press while planning cancels the plan. Planning shows
+        // as Connecting (set below), so without this branch the
+        // press would go to AndroidVpn.stop for a service that
+        // never started, and the plan would still start the VPN
+        // when it eventually returned.
+        if (planningJob?.isActive == true) {
+            cancelPlanning()
+            return
+        }
         val state = VpnManager.status.value.state
         if (state.isActive || state.isTransitioning) {
             if (dev.cluvex.zedsecure.core.Ikev2Controller.isActive) {
@@ -432,22 +474,48 @@ class MainActivity : ComponentActivity() {
             AndroidVpn.stop(this)
             return
         }
-        if (planning) return
         val profile = configRepository.activeProfile()
         if (profile == null) {
             toast(getString(R.string.select_config_first))
             return
         }
-        planning = true
-        lifecycleScope.launch {
-            val plan = try {
-                withContext(Dispatchers.IO) { planner.plan(profile) }
-            } finally {
-                planning = false
+        val mine = ++planningGeneration
+        // Visible immediately: on a filtered network the hide.me
+        // exchange below can take tens of seconds, and a button
+        // that looks dead invites force-closing the app.
+        VpnManager.onStarting(profile.name)
+        planningJob = lifecycleScope.launch {
+            // async + timeout, not withContext: the planner's
+            // network work is blocking socket IO inside
+            // runBlocking, which coroutine cancellation cannot
+            // interrupt. On timeout the deferred is abandoned
+            // (its socket timeouts bound it, and the generation
+            // check keeps its result from ever starting the VPN)
+            // instead of holding the button hostage.
+            val deferred = async(Dispatchers.IO) {
+                try {
+                    planner.plan(profile)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    StartPlanner.Plan.Failure(getString(R.string.config_invalid))
+                }
+            }
+            val plan = withTimeoutOrNull(PLAN_TIMEOUT_MS) { deferred.await() }
+            if (plan == null) deferred.cancel()
+            if (mine != planningGeneration) return@launch
+            planningJob = null
+            if (plan == null) {
+                VpnManager.onDisconnected()
+                toast(getString(R.string.plan_timeout))
+                return@launch
             }
             when (plan) {
                 is StartPlanner.Plan.Ikev2 -> startIkev2(plan.remark, plan.profile)
-                is StartPlanner.Plan.Failure -> toast(plan.message)
+                is StartPlanner.Plan.Failure -> {
+                    VpnManager.onDisconnected()
+                    toast(plan.message)
+                }
                 is StartPlanner.Plan.Start -> {
                     if (plan.proxyOnly) {
                         AndroidVpn.start(this@MainActivity, plan.configJson, plan.remark, plan.socksPort, plan.kind, plan.engine, proxyOnly = true)
@@ -468,10 +536,12 @@ class MainActivity : ComponentActivity() {
     private fun startIkev2(remark: String, ikev2: dev.cluvex.zedsecure.domain.config.Ikev2Profile) {
         val controller = dev.cluvex.zedsecure.core.Ikev2Controller
         if (!controller.isSupportedSdk) {
+            VpnManager.onDisconnected()
             toast(getString(R.string.ikev2_requires_android11))
             return
         }
         if (!controller.isSupported(this)) {
+            VpnManager.onDisconnected()
             toast(getString(R.string.ikev2_requires_ipsec))
             return
         }

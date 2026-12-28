@@ -316,9 +316,14 @@ object PingCoordinator {
                         PingService.FAILED_PING
                     } else {
                         permits.withPermit {
-                            var tcp = PingService.tcpPing(host, primary, timeoutMs = 3_000)
+                            // 2s, not 3s: tcpPing already tries
+                            // twice (bestOfTwo) and the 430
+                            // fallback doubles that again, so a
+                            // filtered hide.me host held an IO
+                            // thread for up to ~12s per server.
+                            var tcp = PingService.tcpPing(host, primary, timeoutMs = 2_000)
                             if (tcp <= 0 && primary != 430) {
-                                tcp = PingService.tcpPing(host, 430, timeoutMs = 3_000)
+                                tcp = PingService.tcpPing(host, 430, timeoutMs = 2_000)
                             }
                             if (tcp > 0) tcp.toInt() else PingService.FAILED_PING
                         }

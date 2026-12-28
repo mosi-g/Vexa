@@ -275,6 +275,13 @@ class StartPlanner(context: Context) {
             }.toString()
         }
         profile.hideMeSettings()?.let { settings ->
+          // Serialized: a cancelled/timed-out plan's blocking
+          // exchange can still be running when the user retries
+          // or switches back; two concurrent exchanges would race
+          // takeAll/remember and could open two sessions (free
+          // allows one). The second plan waits, then reuses the
+          // cached session below.
+          synchronized(HIDEME_PLAN_LOCK) {
             // Dynamic WireGuard: exchange a fresh key pair over
             // the server's REST endpoint and run the result as an
             // ordinary WireGuard profile on the Xray core. The
@@ -314,6 +321,7 @@ class StartPlanner(context: Context) {
                 "I/hide.me: WireGuard session opened on ${settings.hostname}",
             )
             return xrayOf(outcome.session.wireguardLink)
+          }
         }
         profile.wsTunnelSettings()?.let { ws ->
             // Wrapper like SNI spoof: the xray/sing-box config (OpenVPN
@@ -625,6 +633,8 @@ class StartPlanner(context: Context) {
 
     companion object {
         private const val RESOLVE_BUDGET_MS = 2_500L
+
+        private val HIDEME_PLAN_LOCK = Any()
 
         // Engine kind for Rakhsh profiles (VpnManager has no constant
         // for it yet; the string is the contract with ZedVpnService).

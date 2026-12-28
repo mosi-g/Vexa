@@ -93,6 +93,7 @@
     <string name="qr_scan_chunk_progress">بخش %1$d از %2$d. برای بقیه ثابت نگه دارید.</string>
     <string name="tile_label">زدسکیور</string>
     <string name="switch_server_timeout">تعویض سرور انجام نشد. اتصال قبلی قطع نشد.</string>
+    <string name="plan_timeout">اتصال خیلی طول کشید و لغو شد. شبکه را بررسی کنید، یا اول با یک سرور دیگر وصل شوید و بعد دوباره تلاش کنید.</string>
     <string name="engine_failed_with_reason">%1$s: %2$s</string>
     <string name="engine_failed_ssh">اتصال SSH ناموفق بود</string>
     <string name="engine_failed_dnstunnel">تونل DNS راه نیفتاد</string>
