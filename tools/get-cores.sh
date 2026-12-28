@@ -621,7 +621,15 @@ case "$TARGET" in
     find "$jni" -name '*.so' -exec chmod +x {} +
     mkdir -p "$ROOT/app/geo"
     for dat in geoip.dat geosite.dat; do
-      cp "$(fetch_geo "$dat")" "$ROOT/app/geo/$dat"
+      # The committed copy is already hash-pinned; use it when it matches
+      # instead of re-downloading (upstream assets can change under a tag).
+      if [ -f "$ROOT/app/geo/$dat" ] && grep -q "^$(sha256sum "$ROOT/app/geo/$dat" | awk '{print $1}')  " "$ROOT/tools/cores.sha256"; then
+        echo "geo: using committed $dat (matches pin)"
+        continue
+      fi
+      src="$(fetch_geo "$dat")"
+      [ -n "$src" ] && [ -f "$src" ] || { echo "geo: fetch failed for $dat" >&2; exit 1; }
+      cp "$src" "$ROOT/app/geo/$dat"
     done
     awk '$1 == "geo" { print $2 }' "$ROOT/tools/cores.txt" > "$ROOT/app/geo/geo.source"
     ;;
