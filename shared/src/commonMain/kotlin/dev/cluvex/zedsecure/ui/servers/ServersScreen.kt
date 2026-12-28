@@ -251,12 +251,6 @@ fun ServersScreen(
         if (fresh.isNotEmpty()) obfuscateCandidates = repository.plainWireguardAmong(fresh)
     }
 
-    fun importScanned(text: String) {
-        withLeakWarning(
-            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(text),
-        ) { importScannedConfirmed(text) }
-    }
-
     fun importScannedConfirmed(text: String) {
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             var outcome: Result<dev.cluvex.zedsecure.data.config.ConfigRepository.PastedImport>? = null
@@ -275,6 +269,12 @@ fun ServersScreen(
                 }
                 .onFailure { toastImportFailure(it) }
         }
+    }
+
+    fun importScanned(text: String) {
+        withLeakWarning(
+            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(text),
+        ) { importScannedConfirmed(text) }
     }
 
     suspend fun importArchive(bytes: ByteArray) {
@@ -374,18 +374,6 @@ fun ServersScreen(
         }
     }
 
-    fun importFromClipboard() {
-        val text = platform.readClipboard()
-        if (text.isNullOrBlank()) {
-            toastRes(Res.string.paste_empty)
-            return
-        }
-
-        withLeakWarning(
-            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(text),
-        ) { importClipboardConfirmed(text) }
-    }
-
     fun importClipboardConfirmed(text: String) {
         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
             var outcome: Result<dev.cluvex.zedsecure.data.config.ConfigRepository.PastedImport>? = null
@@ -405,6 +393,19 @@ fun ServersScreen(
                 .onFailure { toastImportFailure(it) }
         }
     }
+
+    fun importFromClipboard() {
+        val text = platform.readClipboard()
+        if (text.isNullOrBlank()) {
+            toastRes(Res.string.paste_empty)
+            return
+        }
+
+        withLeakWarning(
+            dev.cluvex.zedsecure.domain.config.RawConfigLeak.analyzeImportText(text),
+        ) { importClipboardConfirmed(text) }
+    }
+
     val profiles by repository.profiles.collectAsStateWithLifecycle()
     val subscriptions by repository.subscriptions.collectAsStateWithLifecycle()
     val activeId by repository.activeId.collectAsStateWithLifecycle()
