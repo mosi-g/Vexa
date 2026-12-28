@@ -12,6 +12,7 @@ import dev.cluvex.zedsecure.core.platform.LocaleManager
 import dev.cluvex.zedsecure.data.settings.SettingsRepository
 import dev.cluvex.zedsecure.domain.model.ConnectionState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -34,7 +35,9 @@ class ZedTileService : TileService() {
         runCatching { Ikev2Controller.resync(this) }
         watcher?.cancel()
         watcher = scope.launch {
-            VpnManager.status.collectLatest { render(it.state, it.serverName) }
+            VpnManager.status
+                .distinctUntilChangedBy { it.state to it.serverName }
+                .collectLatest { render(it.state, it.serverName) }
         }
     }
 

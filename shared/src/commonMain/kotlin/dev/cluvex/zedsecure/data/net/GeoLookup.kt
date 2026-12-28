@@ -20,6 +20,18 @@ object GeoLookup {
     private const val FAILURE_TTL_MS = 10 * 60_000L
     private val failures = HashMap<String, Long>()
 
+    // Bounded: a long-lived process pinging many subscriptions must
+    // not grow these maps forever. Oldest entries are dropped first
+    // (insertion order is not tracked, so an arbitrary slice goes;
+    // a dropped entry simply re-resolves next time).
+    private const val MAX_CACHE_ENTRIES = 512
+
+    private fun <K, V> trim(map: MutableMap<K, V>) {
+        while (map.size > MAX_CACHE_ENTRIES) {
+            map.remove(map.keys.first())
+        }
+    }
+
     private const val RESOLVE_TIMEOUT_MS = 3_000L
 
     suspend fun countryOf(host: String): String? {
@@ -57,11 +69,21 @@ object GeoLookup {
             if (code != null) break
         }
 
-        if (code != null) cacheLock.withLock { cache[host] = code } else rememberFailure(host)
+        if (code != null) {
+            cacheLock.withLock {
+                cache[host] = code
+                trim(cache)
+            }
+        } else {
+            rememberFailure(host)
+        }
         return code
     }
 
     private suspend fun rememberFailure(host: String) {
-        cacheLock.withLock { failures[host] = currentTimeMillis() }
+        cacheLock.withLock {
+            failures[host] = currentTimeMillis()
+            trim(failures)
+        }
     }
 }

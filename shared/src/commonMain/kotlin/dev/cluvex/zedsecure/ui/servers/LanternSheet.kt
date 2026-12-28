@@ -148,7 +148,8 @@ private fun LanternPanel(
     // members, so re-read it while the sheet is open instead of freezing
     // the list on entry. Assigning an equal list is a no-op for Compose
     // state, so this does not force a recomposition every tick.
-    LaunchedEffect(Unit) {
+    // WhileStarted: no re-reads while the app is backgrounded.
+    dev.cluvex.zedsecure.ui.components.WhileStarted {
         while (true) {
             refresh()
             delay(4_000)

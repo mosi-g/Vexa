@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import dev.cluvex.zedsecure.ui.glass.glassRim
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
@@ -66,13 +65,10 @@ internal fun AccountSheet(
         shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp),
         containerColor = if (glass) gc.sheet else MaterialTheme.colorScheme.surfaceContainerLow,
         scrimColor = if (glass) gc.dim else MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f),
-        modifier = if (glass) {
-            Modifier.glassRim(
-                RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), gc, 1.2.dp,
-            )
-        } else {
-            Modifier
-        },
+        // No border/rim modifier here: ModalBottomSheet's modifier
+        // spans the whole window (scrim included), so a rim border
+        // draws a stray line across the screen instead of around
+        // the sheet.
         dragHandle = {
             Box(
                 Modifier

@@ -67,16 +67,22 @@ object PingCoordinator {
                 // Fastly edge in TCP mode, real delay through a
                 // short-lived CONNECT bridge in real-delay mode.
                 val firefox = profiles.filter { it.isFirefox }
-                val rest = profiles.filterNot { it.isLantern || it.isRakhsh || it.isFirefox }
+                // hide.me profiles are managed tunnels too, so
+                // measureAll filters them out; probe them here.
+                val hideMe = profiles.filter { it.isHideMe }
+                val rest = profiles.filterNot {
+                    it.isLantern || it.isRakhsh || it.isFirefox || it.isHideMe
+                }
                 var lanternDone = 0
                 var rakhshDone = 0
                 var firefoxDone = 0
+                var hideMeDone = 0
                 var restDone = 0
                 val progressLock = Mutex()
                 fun report() {
                     if (mine == generation) {
                         _progress.value = Progress(
-                            lanternDone + rakhshDone + firefoxDone + restDone, profiles.size, useRealDelay,
+                            lanternDone + rakhshDone + firefoxDone + hideMeDone + restDone, profiles.size, useRealDelay,
                         )
                     }
                 }
@@ -105,6 +111,14 @@ object PingCoordinator {
                             }
                         }
                     }
+                    val hideMeJob = async {
+                        measureHideMe(hideMe, onResult) {
+                            progressLock.withLock {
+                                hideMeDone++
+                                report()
+                            }
+                        }
+                    }
                     val restJob = async {
                         PingService.measureAll(
                             profiles = rest,
@@ -124,6 +138,7 @@ object PingCoordinator {
                     lanternJob.await()
                     rakhshJob.await()
                     firefoxJob.await()
+                    hideMeJob.await()
                     restJob.await()
                     // measureAll silently skips other managed tunnels;
                     // they are done (untested) once it returns.
@@ -272,6 +287,46 @@ object PingCoordinator {
         profiles.filter { it.id !in reported }.forEach {
             onResult(it.id, PingService.FAILED_PING, it.countryCode)
             onDone()
+        }
+    }
+
+    /** hide.me servers: TCP connect timing to the server's REST
+     * endpoint (hostname:432, the documented endpoint; 430 is the
+     * documented fallback and is tried when 432 does not answer).
+     * The WireGuard data plane is UDP with a dynamically assigned
+     * endpoint that only exists inside a live session, so it cannot
+     * be pinged directly, and opening a real session just to measure
+     * would create server-side state. The REST endpoint sits on the
+     * same host, so its connect time is the honest per-server
+     * latency figure; it is used in both TCP and real-delay modes. */
+    private suspend fun measureHideMe(
+        profiles: List<VpnProfile>,
+        onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
+        onDone: suspend () -> Unit,
+    ) {
+        if (profiles.isEmpty()) return
+        val permits = Semaphore(8)
+        coroutineScope {
+            profiles.map { profile ->
+                async(Dispatchers.IO) {
+                    val host = profile.hideMeSettings()?.hostname
+                        ?.takeIf { it.isNotBlank() } ?: profile.address
+                    val primary = profile.port.takeIf { it in 1..65535 } ?: 432
+                    val ms: Int = if (host.isBlank()) {
+                        PingService.FAILED_PING
+                    } else {
+                        permits.withPermit {
+                            var tcp = PingService.tcpPing(host, primary, timeoutMs = 3_000)
+                            if (tcp <= 0 && primary != 430) {
+                                tcp = PingService.tcpPing(host, 430, timeoutMs = 3_000)
+                            }
+                            if (tcp > 0) tcp.toInt() else PingService.FAILED_PING
+                        }
+                    }
+                    onResult(profile.id, ms, profile.countryCode)
+                    onDone()
+                }
+            }.awaitAll()
         }
     }
 

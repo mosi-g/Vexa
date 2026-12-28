@@ -65,11 +65,14 @@ class AndroidKeyValueStore(context: Context, prefsName: String) : KeyValueStore 
         false
     }
 
-    private fun fileOf(key: String) = File(dir, key.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".val")
+    private fun fileOf(key: String) = File(dir, key.replace(UNSAFE_KEY_CHARS, "_") + ".val")
 
     private companion object {
         const val TAG = "AndroidKeyValueStore"
 
         const val LARGE = 16 * 1024
+
+        // Hoisted: fileOf runs on every KV read/write.
+        val UNSAFE_KEY_CHARS = Regex("[^A-Za-z0-9._-]")
     }
 }

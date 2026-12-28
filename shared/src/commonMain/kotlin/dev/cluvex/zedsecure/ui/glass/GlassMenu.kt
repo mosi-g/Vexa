@@ -129,7 +129,8 @@ fun GlassSheet(
         shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp),
         containerColor = c.sheet,
         scrimColor = c.dim,
-        modifier = Modifier.glassRim(RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), c, 1.2.dp),
+        // No rim modifier: it would border the whole window, not
+        // the sheet (see AccountSheet).
         dragHandle = {
             Box(
                 Modifier

@@ -226,9 +226,21 @@ fun HomeScreen(
         if (locating) homeVm.refresh(settleDelayMs = 300, exitKey = exitKey) else homeVm.clear()
     }
 
-    // The ping above the flag refreshes every four seconds while connected.
-    LaunchedEffect(live, showConnectionInfo) {
-        if (live && showConnectionInfo) homeVm.startPingLoop() else homeVm.stopPingLoop()
+    // The ping above the flag refreshes every four seconds while
+    // connected AND the app is in the foreground: WhileStarted stops
+    // the loop when the app is backgrounded (composition survives
+    // backgrounding, so a plain LaunchedEffect would keep probing
+    // the network every four seconds), and onDispose stops it when
+    // Home leaves composition (tab switch).
+    dev.cluvex.zedsecure.ui.components.WhileStarted(live, showConnectionInfo) {
+        if (live && showConnectionInfo) {
+            homeVm.startPingLoop()
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                homeVm.stopPingLoop()
+            }
+        }
     }
 
     var burst by remember { mutableIntStateOf(0) }

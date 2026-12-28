@@ -1323,7 +1323,7 @@ fun ServersScreen(
                     val onEdit = { editTarget = profile }
                     val onMoveGroup = { moveTarget = profile }
                     val onPingTcp: () -> Unit = {
-                        if (profile.isRakhsh || profile.isLantern) {
+                        if (profile.isRakhsh || profile.isLantern || profile.isHideMe) {
                             PingCoordinator.start(
                                 profiles = listOf(profile),
                                 useRealDelay = false,
@@ -1360,7 +1360,7 @@ fun ServersScreen(
                         }
                     }
                     val onPingReal: () -> Unit = {
-                        if (profile.isLantern || profile.isRakhsh || profile.isFirefox) {
+                        if (profile.isLantern || profile.isRakhsh || profile.isFirefox || profile.isHideMe) {
                             // No Xray config to real-delay through; the
                             // coordinator uses radiance's measured round trip.
                             PingCoordinator.start(

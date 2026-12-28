@@ -2389,7 +2389,7 @@
     <string name="hideme_add_title">hide.me</string>
     <string name="hideme_added">hide.me servers added</string>
     <string name="hideme_free_access">Free · WireGuard</string>
-    <string name="hideme_hint">hide.me free plan over WireGuard: continue as a guest with no account (hide.me creates one for this install, like its official app), or sign in with your own hide.me username and password. The password is used once to get a token and is never stored; only the token is kept sealed, so refreshing servers never asks for login again. Free locations install as a subscription like the other accounts. One simultaneous connection on the free plan, and free speed is limited by hide.me.</string>
+    <string name="hideme_hint">hide.me free plan over WireGuard: continue as a guest with no account (hide.me creates one for this install, like its official app), or sign in with your own hide.me username and password. The password is used once to get a token and is never stored; only the token is kept sealed, so refreshing servers never asks for login again. Free locations install as a subscription like the other accounts. One simultaneous connection on the free plan, and free speed is limited by hide.me. If the hide.me servers do not load, turn on another VPN (filter-breaker) first and try again — hide.me may be filtered on your network.</string>
     <string name="hideme_guest">Continue as guest (no account)</string>
     <string name="hideme_guest_account">Guest account: %1$s</string>
     <string name="hideme_account">Account: %1$s</string>

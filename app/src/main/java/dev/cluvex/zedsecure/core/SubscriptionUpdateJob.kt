@@ -35,6 +35,9 @@ object SubscriptionUpdateScheduler {
         if (pending != null && pending.intervalMillis == periodMs) return
         val job = JobInfo.Builder(JOB_ID, ComponentName(context, SubscriptionUpdateJobService::class.java))
             .setPersisted(true)
+            // An update with no network can only fail; don't wake
+            // the process for it.
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPeriodic(periodMs, (periodMs / 4).coerceAtLeast(JobInfo.getMinFlexMillis()))
             .build()
         val result = runCatching { scheduler.schedule(job) }.getOrDefault(JobScheduler.RESULT_FAILURE)
