@@ -28,7 +28,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home-clean
+      # github.workspace is allowed in job-level env; runner.* is not
+      # (it is only available at step level). ../ keeps the cold Gradle
+      # home outside the checkout, fresh on every run.
+      GRADLE_USER_HOME: ${{ github.workspace }}/../gradle-home-clean
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
