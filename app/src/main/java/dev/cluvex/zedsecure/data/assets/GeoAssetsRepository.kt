@@ -111,11 +111,13 @@ class GeoAssetsRepository(private val context: Context) : GeoAssets {
             .takeIf { it == ConnectionState.Connected }
             ?.let { VpnManager.activeSocksPort }
         if (socks != null) {
-            val viaProxy = runCatching {
-                download(url, target, Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(LOCALHOST, socks)))
-            }
-            if (viaProxy.isSuccess) return
-            Log.w(TAG, "proxied geo download failed, retrying direct", viaProxy.exceptionOrNull())
+            // Fail closed: no silent direct retry while connected —
+            // that would reveal the real IP to the download host.
+            download(url, target, Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(LOCALHOST, socks)))
+            return
+        }
+        if (VpnManager.status.value.state.isActive) {
+            error("Geo download blocked: VPN is active but no tunnel proxy is available")
         }
         download(url, target, Proxy.NO_PROXY)
     }

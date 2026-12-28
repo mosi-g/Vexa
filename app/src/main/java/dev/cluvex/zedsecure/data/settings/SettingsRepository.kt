@@ -36,7 +36,7 @@ class SettingsRepository(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun read(): AppSettings {
-        val d = AppSettings(directDns = "localhost")
+        val d = AppSettings()
         if (!prefs.getBoolean(KEY_ROUTING_DEFAULTS_MIGRATED, false)) {
             val edit = prefs.edit()
             if (prefs.getString("direct_dns", null) == LEGACY_DIRECT_DNS) edit.putString("direct_dns", d.directDns)
@@ -45,6 +45,19 @@ class SettingsRepository(context: Context) {
             }
             if (prefs.getString("tor_rendezvous", null) == LEGACY_RENDEZVOUS) edit.putString("tor_rendezvous", d.torSnowflakeRendezvous)
             edit.putBoolean(KEY_ROUTING_DEFAULTS_MIGRATED, true).apply()
+        }
+        if (!prefs.getBoolean(KEY_LEAK_SAFE_DNS, false)) {
+            // Plaintext "domestic" DNS (system resolver via localhost,
+            // or plain UDP to 8.8.8.8/223.5.5.5) leaked query names to
+            // the ISP. Move untouched defaults to encrypted DoH;
+            // a resolver the user picked themselves is left alone.
+            val stored = prefs.getString("direct_dns", null)
+            if (stored == null || stored in setOf("localhost", "8.8.8.8", LEGACY_DIRECT_DNS)) {
+                prefs.edit().putString("direct_dns", d.directDns)
+                    .putBoolean(KEY_LEAK_SAFE_DNS, true).apply()
+            } else {
+                prefs.edit().putBoolean(KEY_LEAK_SAFE_DNS, true).apply()
+            }
         }
         if (!prefs.getBoolean(KEY_HEV_DEFAULT, false)) {
             prefs.edit().putBoolean("use_zeptun", false).putBoolean(KEY_HEV_DEFAULT, true).apply()
@@ -525,6 +538,7 @@ class SettingsRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "zed_settings"
         private const val KEY_ROUTING_DEFAULTS_MIGRATED = "routing_defaults_migrated"
+        private const val KEY_LEAK_SAFE_DNS = "leak_safe_dns_migrated"
         private const val KEY_BENTO_INTRO = "bento_design_intro"
         private const val KEY_HEV_DEFAULT = "hev_default_tun"
         private const val LEGACY_RENDEZVOUS = "amp"

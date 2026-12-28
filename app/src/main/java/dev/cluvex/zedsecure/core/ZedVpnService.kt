@@ -94,6 +94,13 @@ class ZedVpnService : VpnService() {
     @Volatile private var userStop = false
     private var killSwitchEnabled = false
 
+    // True from the moment a VPN (non-proxy-only) session is asked
+    // for until the user explicitly stops it or the system revokes
+    // it. The kill switch keys off this, not off `connected`, so a
+    // failure during connect/switch/rebuild also holds traffic
+    // instead of silently falling back to direct.
+    @Volatile private var sessionIntent = false
+
     private var killSwitchActive = false
 
     @Volatile private var reconnecting = false
@@ -201,7 +208,7 @@ class ZedVpnService : VpnService() {
                     }
                 }
             }
-            command == VpnManager.CMD_STOP -> { userStop = true; stopEverything() }
+            command == VpnManager.CMD_STOP -> { userStop = true; sessionIntent = false; stopEverything() }
 
             command == VpnManager.CMD_START_ACTIVE -> startActiveProfile(allowProxyOnly = true)
 
@@ -223,6 +230,9 @@ class ZedVpnService : VpnService() {
         if (Ikev2Controller.isActive) Ikev2Controller.stop(this)
         resetSessionState()
         val container = (application as dev.cluvex.zedsecure.ZedSecureApp).container
+        killSwitchEnabled = container.settingsRepository.settings.value.killSwitch
+        sessionIntent = !allowProxyOnly ||
+            container.settingsRepository.settings.value.runMode != dev.cluvex.zedsecure.domain.model.RunMode.ProxyOnly
         val activeProfile = container.configRepository.activeProfile()
         remark = activeProfile?.name.orEmpty()
         kind = VpnManager.KIND_XRAY
@@ -285,6 +295,7 @@ class ZedVpnService : VpnService() {
         }
         val settings = SettingsRepository(this).settings.value
         killSwitchEnabled = settings.killSwitch
+        sessionIntent = !proxyOnly
         userStop = false
         killSwitchActive = false
         connected = false
@@ -341,16 +352,22 @@ class ZedVpnService : VpnService() {
                     val vpnDns = if (settings.localDnsEnabled) emptyList()
                     else vpnDnsServers(settings.vpnDns, settings.enableIpv6)
                     if (vpnDns.isNotEmpty()) vpnDns.forEach { runCatching { addDnsServer(it) } }
-                    else addDnsServersFrom(configJson)
+                    else addDnsServersFrom(configJson, settings.enableIpv6)
                 } else {
-                    val primary = if (settings.remoteDnsMode == "custom") {
-                        settings.remoteDnsPrimary.ifBlank { "8.8.8.8" }
-                    } else "8.8.8.8"
-                    val fallback = if (settings.remoteDnsMode == "custom") {
-                        settings.remoteDnsFallback.ifBlank { "1.1.1.1" }
-                    } else "1.1.1.1"
-                    runCatching { addDnsServer(primary) }
-                    runCatching { addDnsServer(fallback) }
+                    // Validate as IP literals of an enabled family: a
+                    // lone IPv6 DNS server would unblock IPv6 with no
+                    // IPv6 route (fall-through to the real network),
+                    // and garbage values would leave the VPN network
+                    // with no DNS at all (system-resolver fallback).
+                    val custom = if (settings.remoteDnsMode == "custom") {
+                        vpnDnsServers(
+                            listOf(settings.remoteDnsPrimary, settings.remoteDnsFallback)
+                                .joinToString(","),
+                            settings.enableIpv6,
+                        )
+                    } else emptyList()
+                    val dnsServers = custom.ifEmpty { listOf("8.8.8.8", "1.1.1.1") }
+                    dnsServers.forEach { runCatching { addDnsServer(it) } }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false)
             }.establish()
@@ -713,6 +730,7 @@ class ZedVpnService : VpnService() {
 
     private fun startEngineProxyOnly(configJson: String, settings: AppSettings) {
         killSwitchEnabled = false
+        sessionIntent = false
         VpnManager.setActiveKind(kind)
         val dns = kind == VpnManager.KIND_DNS_TUNNEL || kind == VpnManager.KIND_MASTERDNS
         val mtu = if (dns) 1280 else settings.vpnMtu.coerceIn(1000, 9000)
@@ -732,6 +750,7 @@ class ZedVpnService : VpnService() {
 
     private fun startProxyOnly(configJson: String, socksPort: Int) {
         killSwitchEnabled = false
+        sessionIntent = false
         VpnManager.setActiveKind(kind)
         advance(VpnNotifications.Stage.Engine)
         if (!XrayController.start(ported(configJson, socksPort))) {
@@ -1773,7 +1792,9 @@ class ZedVpnService : VpnService() {
             return
         }
         if (settings.perAppBypassMode) {
-            (settings.perAppPackages + self).forEach { pkg ->
+            val excluded = if (selfInTunnel) settings.perAppPackages - self
+            else settings.perAppPackages + self
+            excluded.forEach { pkg ->
                 runCatching { addDisallowedApplication(pkg) }
             }
         } else {
@@ -1847,7 +1868,7 @@ class ZedVpnService : VpnService() {
         entry == "geoip:private" || entry == "geosite:private" ||
             entry == "192.168.0.0/16" || entry == "10.0.0.0/8" || entry == "172.16.0.0/12"
 
-    private fun VpnService.Builder.addDnsServersFrom(configJson: String) {
+    private fun VpnService.Builder.addDnsServersFrom(configJson: String, ipv6: Boolean) {
         var added = false
         runCatching {
             val dns = JSONObject(configJson).optJSONObject("dns") ?: return@runCatching
@@ -1859,7 +1880,13 @@ class ZedVpnService : VpnService() {
                     is JSONObject -> entry.optString("address").ifBlank { null }
                     else -> null
                 }
-                if (addr != null && !addr.startsWith("http")) {
+                // IP literals of an enabled family only: a lone IPv6
+                // DNS server unblocks IPv6 fall-through when IPv6 is
+                // off, and a hostname/private resolver must not become
+                // the system DNS for the tunnel.
+                if (addr != null && XrayJsonBuilder.isIpLiteral(addr) &&
+                    (ipv6 || !addr.contains(':')) && !isPrivateIpLiteral(addr)
+                ) {
                     runCatching { addDnsServer(addr); added = true }
                 }
             }
@@ -1868,6 +1895,20 @@ class ZedVpnService : VpnService() {
             runCatching { addDnsServer("1.1.1.1") }
             runCatching { addDnsServer("8.8.8.8") }
         }
+    }
+
+    private fun isPrivateIpLiteral(addr: String): Boolean {
+        if (addr.contains(':')) {
+            val lower = addr.lowercase()
+            return lower == "::1" || lower.startsWith("fe8") || lower.startsWith("fe9") ||
+                lower.startsWith("fea") || lower.startsWith("feb") ||
+                lower.startsWith("fc") || lower.startsWith("fd")
+        }
+        val parts = addr.split('.').mapNotNull { it.toIntOrNull() }
+        if (parts.size != 4) return true
+        val (a, b) = parts
+        return a == 10 || a == 127 || (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) || (a == 169 && b == 254) || a == 0
     }
 
     private fun watchNotificationSettings() {
@@ -1990,7 +2031,7 @@ class ZedVpnService : VpnService() {
             LogBus.append("I/A newer session owns the tunnel; the old one is not stopping it")
             return
         }
-        if (reconnecting && !userStop && killSwitchEnabled && ensureKillSwitchTun()) {
+        if (!userStop && sessionIntent && !proxyOnly && killSwitchEnabled && ensureKillSwitchTun()) {
             holdTraffic(null)
             return
         }
@@ -2103,27 +2144,38 @@ class ZedVpnService : VpnService() {
     }
 
     private fun ensureKillSwitchTun(): Boolean {
-        if (tun != null) return true
-        return runCatching {
+        // Always establish a fresh full-block interface instead of
+        // reusing the session TUN: the session TUN may carry LAN
+        // bypass routes and per-app exclusions, which would keep
+        // leaking during the hold. establish() atomically replaces
+        // the old interface, so there is no direct-traffic window;
+        // the old fd is closed only after the new one exists.
+        val held = tun
+        val fresh = runCatching {
             val b = Builder()
                 .setSession(getString(R.string.kill_switch))
                 .setMtu(1400)
                 .addAddress("10.111.222.1", 32)
+                .addAddress("fd00:111:222::1", 128)
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
+                .addDnsServer("1.1.1.1")
 
             runCatching { b.addDisallowedApplication(packageName) }
-            tun = b.establish()
-            tun != null
+            b.establish()
         }.getOrElse {
             Log.w(TAG, "kill-switch tun failed", it)
-            false
+            null
         }
+        if (fresh == null) return held != null
+        tun = fresh
+        if (held != null && held !== fresh) runCatching { held.close() }
+        return true
     }
 
     private fun onTunnelFailed(reason: String?) {
         if (userStop || killSwitchActive || swappingCore) return
-        if (killSwitchEnabled && (connected || reconnecting) && ensureKillSwitchTun()) {
+        if (killSwitchEnabled && sessionIntent && !proxyOnly && ensureKillSwitchTun()) {
             holdTraffic(reason)
         } else {
             if (reason != null) VpnManager.onError(reason)
@@ -2255,6 +2307,7 @@ class ZedVpnService : VpnService() {
 
     override fun onRevoke() {
         userStop = true
+        sessionIntent = false
         stopEverything()
     }
 

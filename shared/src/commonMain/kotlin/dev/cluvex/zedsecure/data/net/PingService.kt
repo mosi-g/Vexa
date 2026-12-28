@@ -252,9 +252,10 @@ object PingService {
             }
             return@withContext -1L
         }
-        val host = url.substringAfter("://", url).substringBefore('/').substringBefore(':')
-        val port = if (url.startsWith("http://", true)) 80 else 443
-        if (host.isBlank()) -1L else tcpPing(host, port)
+        // Fail closed like the health probe: never fall back to a
+        // direct TCP ping, which would reveal the real IP and report
+        // a path the tunnel does not take.
+        -1L
     }
 
     suspend fun measureAll(
@@ -314,7 +315,23 @@ object PingService {
                                         profile.address, profile.port, carrierPort, TCP_TIMEOUT_MS,
                                     )
                                 }
-                                else -> tcpPing(profile.address, profile.port)
+                                else -> {
+                                    // While connected, measure through
+                                    // the tunnel SOCKS instead of
+                                    // dialing every candidate server
+                                    // direct with the real IP.
+                                    val tunnelPort = VpnManager.activeSocksPort?.takeIf {
+                                        VpnManager.status.value.state ==
+                                            dev.cluvex.zedsecure.domain.model.ConnectionState.Connected
+                                    }
+                                    if (tunnelPort != null) {
+                                        socks5ConnectMillis(
+                                            profile.address, profile.port, tunnelPort, TCP_TIMEOUT_MS,
+                                        )
+                                    } else {
+                                        tcpPing(profile.address, profile.port)
+                                    }
+                                }
                             }
                         }
 

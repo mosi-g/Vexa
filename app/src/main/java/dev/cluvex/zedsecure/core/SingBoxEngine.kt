@@ -303,7 +303,14 @@ class SingBoxEngine(
         options.inet6Address.forEach { builder.addAddress(it.address(), it.prefix()) }
 
         if (options.autoRoute) {
-            runCatching { options.dnsServerAddress.forEach { builder.addDnsServer(it) } }
+            // No lone IPv6 DNS without an IPv6 address/route (it
+            // unblocks IPv6 fall-through), and never leave the VPN
+            // network with zero DNS servers (system-resolver
+            // fallback): fall back to public resolvers in-tunnel.
+            val dnsServers = options.dnsServerAddress.toList()
+                .filter { it.isNotBlank() && (hasIpv6 || !it.contains(':')) }
+                .ifEmpty { listOf("1.1.1.1", "8.8.8.8") }
+            dnsServers.forEach { runCatching { builder.addDnsServer(it) } }
 
             var routed4 = false
             options.inet4RouteRange.forEach { builder.addRoute(it.address(), it.prefix()); routed4 = true }

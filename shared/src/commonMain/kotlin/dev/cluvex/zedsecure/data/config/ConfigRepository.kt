@@ -3225,9 +3225,15 @@ class ConfigRepository(private val store: KeyValueStore) {
                 dev.cluvex.zedsecure.domain.model.ConnectionState.Connected
         }
         if (tunnelPort != null) {
-            runCatching {
-                return httpGetResponse(url, userAgent = ua, socksPort = tunnelPort, connectTimeoutMs = connectMs, readTimeoutMs = readMs)
-            }
+            return httpGetResponse(url, userAgent = ua, socksPort = tunnelPort, connectTimeoutMs = connectMs, readTimeoutMs = readMs)
+        }
+        // Fail closed: while a VPN session is up or coming up, never
+        // fall back to a direct fetch — that would hand the real IP
+        // (and the subscription URL/token) to the provider, including
+        // from the unattended auto-update job.
+        val state = dev.cluvex.zedsecure.core.VpnManager.status.value.state
+        if (state.isActive) {
+            error("Subscription fetch blocked: VPN is $state but no tunnel proxy is available")
         }
         return httpGetResponse(url, userAgent = ua, connectTimeoutMs = connectMs, readTimeoutMs = readMs)
     }

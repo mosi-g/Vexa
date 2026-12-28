@@ -383,7 +383,12 @@ class OpenConnectController(
             ip.addr?.takeIf { it.isNotBlank() }?.let { addAddress(it, netmaskToPrefix(ip.netmask)) }
             ip.addr6?.takeIf { it.isNotBlank() }?.let { addAddress(it, prefix6(ip.netmask6)) }
             val gatewayDns = ip.DNS.orEmpty().filter { it.isNotBlank() }
+            // A lone IPv6 DNS server with no IPv6 address/route
+            // unblocks IPv6 fall-through to the real network; only
+            // keep v6 DNS when the gateway gave us IPv6.
+            val hasV6 = !ip.addr6.isNullOrBlank()
             val dns = gatewayDns.ifEmpty { fallbackDns.filter { it.isNotBlank() } }
+                .filter { hasV6 || !it.contains(':') }
             dns.forEach { d -> runCatching { addDnsServer(d) } }
             if (gatewayDns.isEmpty()) {
                 onLog(
@@ -509,10 +514,13 @@ class OpenConnectController(
                 onLog(PRG_INFO, "the network changed; reconnecting the tunnel")
             }
             unwatchNetworks()
+            cleanupCertMaterial()
+            // Notify before closing the TUN: onDown establishes the
+            // kill-switch interface, which atomically replaces this
+            // one. Closing first left a direct-traffic window.
+            onDown(if (rc == 0 || stopped) null else "OpenConnect exited ($rc)")
             runCatching { tunPfd?.close() }
             tunPfd = null
-            cleanupCertMaterial()
-            onDown(if (rc == 0 || stopped) null else "OpenConnect exited ($rc)")
         }
 
         private fun writeCertMaterial() {

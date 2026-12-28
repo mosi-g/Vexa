@@ -327,7 +327,7 @@ data class AppSettings(
     val preferIpv6: Boolean = false,
 
     val useSystemCa: Boolean = false,
-    val localDnsEnabled: Boolean = false,
+    val localDnsEnabled: Boolean = true,
     val fakeDnsEnabled: Boolean = false,
     val vpnDns: String = "1.1.1.1",
     val appendHttpProxy: Boolean = false,
@@ -358,7 +358,7 @@ data class AppSettings(
 
     val socksEnableUdp: Boolean = false,
     val remoteDns: String = "https://cloudflare-dns.com/dns-query",
-    val directDns: String = "8.8.8.8",
+    val directDns: String = "https://dns.google/dns-query",
 
     val dnsHosts: String = "",
     val logLevel: LogLevel = LogLevel.Warning,
@@ -410,7 +410,7 @@ data class AppSettings(
 
     val singBoxTunStack: SingBoxStack = SingBoxStack.Auto,
 
-    val singBoxStrictRoute: Boolean = false,
+    val singBoxStrictRoute: Boolean = true,
 
     val singBoxStoreCache: Boolean = true,
 
@@ -479,7 +479,7 @@ data class AppSettings(
     val sshCompression: Boolean = false,
     val sshMaxChannels: Int = 16,
 
-    val killSwitch: Boolean = false,
+    val killSwitch: Boolean = true,
 
     val torBridgesMode: String = "none",
 

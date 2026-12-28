@@ -16,7 +16,11 @@ object RoutingMigration {
         val preset = when (region?.trim()?.uppercase()) {
             "CN" -> RoutingPresetType.ChinaWhitelist
             "RU" -> RoutingPresetType.RussiaWhitelist
-            else -> RoutingPresetType.IranWhitelist
+            "IR" -> RoutingPresetType.IranWhitelist
+            // Unknown/other region: proxy everything. Seeding the Iran
+            // whitelist by default silently sent Iranian-domain/IP
+            // traffic (and its DNS) direct for users who never chose it.
+            else -> RoutingPresetType.Global
         }
         val untouched = settings.rulesets.isEmpty() &&
             settings.customProxyRules.isBlank() &&
