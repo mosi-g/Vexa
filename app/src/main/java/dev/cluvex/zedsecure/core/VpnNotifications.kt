@@ -38,7 +38,7 @@ class VpnNotifications(private val ctx: Context) {
             .getOrNull() ?: return FALLBACK
         val night = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val key = listOf(settings.appDesign, settings.bento.palette, settings.accentColor, settings.colorStyle, settings.colorContrast, settings.dynamicColor, night)
+        val key = listOf(settings.accentColor, settings.colorStyle, settings.colorContrast, settings.dynamicColor, night)
         colorsCache?.takeIf { key == colorsKey }?.let { return it }
         val computed = runCatching { themeColors(settings, night) }.getOrDefault(FALLBACK)
         colorsKey = key
@@ -52,21 +52,6 @@ class VpnNotifications(private val ctx: Context) {
             androidx.compose.ui.graphics.Color(ctx.getColor(android.R.color.system_accent1_500))
         } else {
             dev.cluvex.zedsecure.ui.theme.accentSeed(settings.accentColor)
-        }
-        if (settings.appDesign == dev.cluvex.zedsecure.domain.model.AppDesign.Bento) {
-            val c = dev.cluvex.zedsecure.ui.bento.BentoPalettes.of(settings.bento.palette, night, seed, false)
-            return Colors(
-                accent = c.lime.toArgb(),
-                deep = c.stage.toArgb(),
-                good = c.good.toArgb(),
-                error = c.bad.toArgb(),
-                onAccent = c.onLime.toArgb(),
-                onDeep = c.onStage.toArgb(),
-                tileA = c.blue.container.toArgb(),
-                onTileA = c.blue.content.toArgb(),
-                tileB = c.violet.container.toArgb(),
-                onTileB = c.violet.content.toArgb(),
-            )
         }
         val scheme = dev.cluvex.zedsecure.ui.theme.zedColorScheme(night, settings.accentColor, settings.colorStyle, settings.colorContrast)
         val primary = if (dynamic) seed else scheme.primary

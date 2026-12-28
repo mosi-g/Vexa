@@ -119,7 +119,7 @@
 
         <receiver
             android:name=".core.Ikev2EventReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.net.action.VPN_MANAGER_EVENT" />
                 <category android:name="android.net.category.EVENT_IKE_ERROR" />

@@ -19,9 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
@@ -43,7 +41,6 @@ import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.action_close
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -56,62 +53,41 @@ fun ZedMenuItem(
     destructive: Boolean = false,
     checked: Boolean = false,
 ) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirMenuItem(text, glassIcon, onClick, enabled, destructive, checked)
-        return
-    }
-    if (Glass.active) {
-        val c = Glass.colors
-        val color = if (destructive) c.red else c.label
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .widthIn(min = 236.dp)
-                .clickable(remember { MutableInteractionSource() }, glassRowIndication(), enabled = enabled, role = Role.Button, onClick = onClick)
-                .heightIn(min = 46.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .graphicsLayer { alpha = if (enabled) 1f else 0.35f },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (glassIcon != null) {
-                Icon(glassIcon, contentDescription = null, tint = if (destructive) c.red else c.neonViolet.copy(alpha = 0.9f), modifier = Modifier.size(19.dp))
-            } else {
-                Spacer(Modifier.size(19.dp))
-            }
-            Text(text, style = GlassType.body(), color = color, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (checked) {
-                Icon(GlassIcons.Check, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-            }
+    // Glass only; [icon] is kept for call-site compatibility.
+    val c = Glass.colors
+    val color = if (destructive) c.red else c.label
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .widthIn(min = 236.dp)
+            .clickable(remember { MutableInteractionSource() }, glassRowIndication(), enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 46.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.35f },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (glassIcon != null) {
+            Icon(glassIcon, contentDescription = null, tint = if (destructive) c.red else c.neonViolet.copy(alpha = 0.9f), modifier = Modifier.size(19.dp))
+        } else {
+            Spacer(Modifier.size(19.dp))
         }
-    } else {
-        DropdownMenuItem(
-            text = { Text(text) },
-            leadingIcon = icon?.let { res -> { Icon(painterResource(res), null) } },
-            trailingIcon = if (checked) ({ Icon(GlassIcons.Check, null, modifier = Modifier.size(18.dp)) }) else null,
-            enabled = enabled,
-            onClick = onClick,
-        )
+        Text(text, style = GlassType.body(), color = color, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (checked) {
+            Icon(GlassIcons.Check, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        }
     }
 }
 
 @Composable
 fun ZedMenuDivider() {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirHairline(Modifier.padding(vertical = 4.dp))
-        return
-    }
-    if (Glass.active) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp)
-                .height(6.dp)
-                .background(Glass.colors.fill2),
-        )
-    } else {
-        HorizontalDivider()
-    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .height(6.dp)
+            .background(Glass.colors.fill2),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -215,16 +191,9 @@ fun GlassSheetGroup(title: String?, content: @Composable () -> Unit) {
 }
 
 @Composable
-fun zedMenuContainer(): Color = when {
-    dev.cluvex.zedsecure.ui.noir.Noir.active -> dev.cluvex.zedsecure.ui.noir.Noir.colors.menu
-    Glass.active -> Glass.colors.menu
-    else -> androidx.compose.material3.MenuDefaults.containerColor
-}
+fun zedMenuContainer(): Color = Glass.colors.menu
 
+/** Glass menu shape; [fallback] kept for call-site compatibility. */
 @Composable
 fun zedMenuShape(fallback: androidx.compose.ui.graphics.Shape): androidx.compose.ui.graphics.Shape =
-    when {
-        dev.cluvex.zedsecure.ui.noir.Noir.active -> RoundedCornerShape(dev.cluvex.zedsecure.ui.noir.Noir.corner * 0.8f)
-        Glass.active -> RoundedCornerShape(24.dp)
-        else -> fallback
-    }
+    RoundedCornerShape(24.dp)

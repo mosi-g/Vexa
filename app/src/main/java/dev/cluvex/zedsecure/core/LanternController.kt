@@ -264,12 +264,10 @@ class LanternController(context: Context) {
             }
             if (!isSupported(appContext)) return false
             val controller = LanternController(appContext)
-            val port = LocalPortPicker.pick(
-                dev.cluvex.zedsecure.domain.config.LocalPorts.LANTERN,
-            )
-            val httpPort = LocalPortPicker.pick(
-                dev.cluvex.zedsecure.domain.config.LocalPorts.LANTERN_HTTP, setOf(port),
-            )
+            // Ephemeral ports, like the tunnel path: this
+            // temporary core is a working proxy while it runs.
+            val port = LocalPortPicker.pickRandom()
+            val httpPort = LocalPortPicker.pickRandom(setOf(port))
             try {
                 if (!controller.start(port, httpPort, serverTag = "")) return false
                 val end = System.currentTimeMillis() + READY_BUDGET_MS

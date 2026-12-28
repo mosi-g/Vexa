@@ -16,5 +16,7 @@ pin zedcore zedcore.aar
 for core in tor hev zedscan openconnect; do pin "$core" "$core-android-arm64-v8a.zip"; done
 pin aether aether-android-arm64.tar.gz
 pin zeptun zeptun-android-jniLibs.zip
+pin geo geoip.dat
+pin geo geosite.dat
 mv "$tmp/pins" "$ROOT/tools/cores.sha256"
 cat "$ROOT/tools/cores.sha256"

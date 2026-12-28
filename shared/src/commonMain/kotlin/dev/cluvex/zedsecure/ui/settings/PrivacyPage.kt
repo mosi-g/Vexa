@@ -73,8 +73,7 @@ fun PrivacyPage(
         Spacer(Modifier.height(12.dp))
 
         // Screenshot blocking (secure by default) and the passive
-        // root/tamper warning. SettingsGroup/SettingsSwitchRow
-        // render in the active design (Noir / Glass / Bento).
+        // root/tamper warning.
         SettingsGroup {
             SettingsSwitchRow(
                 title = stringResource(Res.string.screenshot_block_title),

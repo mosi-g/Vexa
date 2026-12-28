@@ -139,29 +139,6 @@ fun WindscribeSheet(
     onDismiss: () -> Unit,
     onAdded: () -> Unit,
 ) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirSheet(
-            onDismiss = onDismiss,
-            title = stringResource(Res.string.windscribe_add_title),
-        ) {
-            dev.cluvex.zedsecure.ui.platform.SecureWindow()
-            WindscribePanel(
-                repository = repository,
-                initialUsername = initialUsername,
-                initialMode = initialMode,
-                initialSummary = initialSummary,
-                initialMeta = initialMeta,
-                replaceId = replaceId,
-                existingSubId = existingSubId,
-                initialAetherProfileId = initialAetherProfileId,
-                onAdded = onAdded,
-                onDismiss = onDismiss,
-                showTitle = false,
-                modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
-            )
-        }
-        return
-    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -1014,30 +991,19 @@ private fun ServerRow(
 
 @Composable
 private fun PrimaryButton(text: String, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirButton(
-            text = text,
-            onClick = onClick,
-            kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
-            enabled = enabled,
-            height = 52.dp,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    } else {
-        Button(
-            enabled = enabled,
-            onClick = onClick,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().height(54.dp),
-        ) {
-            if (busy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.height(20.dp),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Text(text, fontWeight = FontWeight.SemiBold)
-            }
+    Button(
+        enabled = enabled,
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth().height(54.dp),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.height(20.dp),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Text(text, fontWeight = FontWeight.SemiBold)
         }
     }
 }

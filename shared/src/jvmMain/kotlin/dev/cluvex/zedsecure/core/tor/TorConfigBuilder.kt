@@ -42,8 +42,20 @@ object TorConfigBuilder {
                 if (settings.torIsolateDestAddr) append(" IsolateDestAddr")
                 if (settings.torIsolateDestPort) append(" IsolateDestPort")
             }
+            // Loopback only, and every other Tor listener
+            // explicitly off: SocksPort takes no password (its
+            // SOCKS credentials are stream-isolation labels, not
+            // authentication), so the authenticated Xray front
+            // in front of this port is the access control, and
+            // a control/HTTP/trans port would be an extra
+            // unauthenticated surface for other apps. The port
+            // itself is ephemeral (LocalPortPicker.pickRandom).
             appendLine("SocksPort 127.0.0.1:$socksPort$isolation")
             appendLine("DNSPort ${dnsPort?.let { "127.0.0.1:$it" } ?: "0"}")
+            appendLine("ControlPort 0")
+            appendLine("HTTPTunnelPort 0")
+            appendLine("TransPort 0")
+            appendLine("NATDPort 0")
             appendLine("RunAsDaemon 0")
             appendLine("ClientOnly 1")
             appendLine("Schedulers Vanilla")

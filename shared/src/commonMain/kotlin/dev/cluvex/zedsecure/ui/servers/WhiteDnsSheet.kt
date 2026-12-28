@@ -54,23 +54,6 @@ fun WhiteDnsSheet(
     onDismiss: () -> Unit,
     onAdded: () -> Unit,
 ) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirSheet(
-            onDismiss = onDismiss,
-            title = stringResource(Res.string.whitedns_add_title),
-        ) {
-            dev.cluvex.zedsecure.ui.platform.SecureWindow()
-            WhiteDnsPanel(
-                repository = repository,
-                existingSubId = existingSubId,
-                initialUrl = initialUrl,
-                onAdded = onAdded,
-                showTitle = false,
-                modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
-            )
-        }
-        return
-    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -104,6 +87,9 @@ private fun WhiteDnsPanel(
     var url by remember { mutableStateOf(initialUrl) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    // http:// panel links and fetched-config warnings need
+    // explicit confirmation; cancelling saves/downloads nothing.
+    val importWarnings = rememberImportWarningConfirmer()
 
     fun submit() {
         val link = url.trim()
@@ -114,12 +100,20 @@ private fun WhiteDnsPanel(
             // The link carries the account token: failures are shown
             // generically, never with an exception message that could
             // echo the URL back into the UI or a screenshot.
-            repository.installWhiteDnsSubscription(link, existingSubId = existingSubId)
+            repository.installWhiteDnsSubscription(
+                link,
+                existingSubId = existingSubId,
+                confirmWarnings = importWarnings::confirm,
+            )
                 .onSuccess { onAdded() }
-                .onFailure { failed = true }
+                .onFailure {
+                    if (it !is ConfigRepository.ImportWarningDeclinedException) failed = true
+                }
             busy = false
         }
     }
+
+    importWarnings.Dialog()
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showTitle) {
@@ -158,29 +152,17 @@ private fun WhiteDnsPanel(
         val label = stringResource(
             if (busy) Res.string.whitedns_fetching else Res.string.whitedns_fetch_add,
         )
-        if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = label,
-                onClick = { submit() },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
-                enabled = !busy && url.isNotBlank(),
-                busy = busy,
-                height = 52.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Button(
-                onClick = { submit() },
-                enabled = !busy && url.isNotBlank(),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.size(8.dp))
-                }
-                Text(label, fontWeight = FontWeight.SemiBold)
+        Button(
+            onClick = { submit() },
+            enabled = !busy && url.isNotBlank(),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.size(8.dp))
             }
+            Text(label, fontWeight = FontWeight.SemiBold)
         }
     }
 }

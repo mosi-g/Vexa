@@ -3,6 +3,19 @@
 فقط تغییرات کلی امنیتی هر نسخه اینجا نوشته می‌شود.
 Only the headline security changes of each version are listed here.
 
+## Unreleased
+
+- پروکسی محلی در حالت فقط پروکسی هم رمز می‌خواهد (پیش‌فرض روشن، رمز در
+  تنظیمات قابل دیدن و بازسازی)؛ شنونده‌های پشتی Tor/Geph/Lantern/Psiphon/
+  Aether فقط loopback و با پورت موقت‌اند و رمز SOCKS اشتراک محلی با
+  Keystore مهر می‌شود. Proxy-only local proxy now requires the viewable
+  password (on by default); engine backends are loopback/ephemeral and
+  the LAN SOCKS password is Keystore-sealed.
+- پروکسی HTTP محلی هم رمز می‌گیرد؛ هشدار برای خاموش‌بودن بررسی گواهی،
+  اشتراک http و پروکسی‌های باز؛ سخت‌ترشدن زنجیره‌ی تأمین. Local HTTP proxy
+  now requires auth; warnings for disabled certificate checks, http
+  subscriptions and open proxies; stricter core fetching.
+
 ## 1.1.2
 
 - اتصال فقط با خروجی بررسی‌شده اعلام می‌شود؛ خروجی اشتباه یا بررسی‌نشده

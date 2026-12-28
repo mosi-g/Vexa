@@ -22,13 +22,14 @@ object SettingsBackup {
         JsonObject.serializer(),
         buildJsonObject {
             put(MARK, VERSION)
-            // Device-bound AI keys are written portable (see
-            // AppBackup.export); read() re-binds them on restore.
+            // Device-bound AI keys and proxy passwords are
+            // written portable-sealed (see AppBackup.export);
+            // read() opens them on restore.
             put(
                 "settings",
                 json.encodeToJsonElement(
                     AppSettings.serializer(),
-                    settings.copy(ai = settings.ai.portableSecrets()),
+                    settings.copy(ai = settings.ai.portableSecrets()).portableProxySecrets(),
                 ),
             )
         },
@@ -38,6 +39,6 @@ object SettingsBackup {
         val root = json.parseToJsonElement(text).jsonObject
         val body = root["settings"]?.takeIf { root.containsKey(MARK) } ?: return null
         json.decodeFromJsonElement(AppSettings.serializer(), body)
-            .let { it.copy(ai = it.ai.migratedSecrets()) }
+            .let { it.copy(ai = it.ai.migratedSecrets()).openedProxySecrets() }
     }.getOrNull()
 }

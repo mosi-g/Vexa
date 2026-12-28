@@ -84,22 +84,6 @@ fun LanternSheet(
     onDismiss: () -> Unit,
     onSave: (name: String, serverTag: String, serverLabel: String) -> Unit,
 ) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirSheet(
-            onDismiss = onDismiss,
-            title = stringResource(Res.string.lantern_sheet_title),
-        ) {
-            dev.cluvex.zedsecure.ui.platform.SecureWindow()
-            LanternPanel(
-                initial = initial,
-                initialName = initialName,
-                onSave = onSave,
-                showTitle = false,
-                modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
-            )
-        }
-        return
-    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -294,37 +278,22 @@ private fun LanternPanel(
             }
         }
 
-        val noir = dev.cluvex.zedsecure.ui.noir.Noir.active
-        if (noir) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = stringResource(
+        Button(
+            onClick = { fetchServers() },
+            enabled = !fetching && !testing,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            if (fetching) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.size(8.dp))
+            }
+            Text(
+                stringResource(
                     if (fetching) Res.string.lantern_fetching else Res.string.lantern_fetch_servers,
                 ),
-                onClick = { fetchServers() },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
-                enabled = !fetching && !testing,
-                busy = fetching,
-                height = 48.dp,
-                modifier = Modifier.fillMaxWidth(),
+                fontWeight = FontWeight.SemiBold,
             )
-        } else {
-            Button(
-                onClick = { fetchServers() },
-                enabled = !fetching && !testing,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            ) {
-                if (fetching) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.size(8.dp))
-                }
-                Text(
-                    stringResource(
-                        if (fetching) Res.string.lantern_fetching else Res.string.lantern_fetch_servers,
-                    ),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
         }
         Text(
             stringResource(Res.string.lantern_fetch_hint),
@@ -346,32 +315,20 @@ private fun LanternPanel(
             )
         }
 
-        if (noir) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = stringResource(if (testing) Res.string.lantern_testing else Res.string.lantern_test_all),
-                onClick = { testAll() },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Secondary,
-                enabled = !testing && servers.isNotEmpty(),
-                busy = testing,
-                height = 48.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            OutlinedButton(
-                onClick = { testAll() },
-                enabled = !testing && servers.isNotEmpty(),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            ) {
-                if (testing) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.size(8.dp))
-                }
-                Text(
-                    stringResource(if (testing) Res.string.lantern_testing else Res.string.lantern_test_all),
-                    fontWeight = FontWeight.SemiBold,
-                )
+        OutlinedButton(
+            onClick = { testAll() },
+            enabled = !testing && servers.isNotEmpty(),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            if (testing) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.size(8.dp))
             }
+            Text(
+                stringResource(if (testing) Res.string.lantern_testing else Res.string.lantern_test_all),
+                fontWeight = FontWeight.SemiBold,
+            )
         }
 
         if (loaded && servers.isEmpty()) {
@@ -420,22 +377,12 @@ private fun LanternPanel(
             }
         }
 
-        if (noir) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = stringResource(Res.string.action_save),
-                onClick = { onSave(name.trim(), selectedTag, selectedLabel) },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
-                height = 52.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Button(
-                onClick = { onSave(name.trim(), selectedTag, selectedLabel) },
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                Text(stringResource(Res.string.action_save), fontWeight = FontWeight.SemiBold)
-            }
+        Button(
+            onClick = { onSave(name.trim(), selectedTag, selectedLabel) },
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+        ) {
+            Text(stringResource(Res.string.action_save), fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -452,20 +399,16 @@ private fun LanternOptionRow(
     onClick: () -> Unit,
 ) {
     val colours = MaterialTheme.colorScheme
-    // Lantern rows wear the app's own Noir palette (accent-tinted
-    // selection on raised cards), not the Material default green.
-    val noir = dev.cluvex.zedsecure.ui.noir.Noir.active
-    val noirColours = dev.cluvex.zedsecure.ui.noir.Noir.colors
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(
-                if (noir) { if (selected) noirColours.accent.copy(alpha = 0.18f) else noirColours.raised2 } else if (selected) colours.primaryContainer else colours.surfaceVariant.copy(alpha = 0.5f),
+                if (selected) colours.primaryContainer else colours.surfaceVariant.copy(alpha = 0.5f),
             )
             .border(
                 width = if (selected || fastest) 1.dp else 0.dp,
-                color = if (noir) { if (selected) noirColours.accent else noirColours.line } else if (selected) colours.primary else colours.outline.copy(alpha = 0.4f),
+                color = if (selected) colours.primary else colours.outline.copy(alpha = 0.4f),
                 shape = RoundedCornerShape(16.dp),
             )
             .clickable(onClick = onClick)

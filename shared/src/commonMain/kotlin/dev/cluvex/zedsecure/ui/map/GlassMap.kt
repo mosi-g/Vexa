@@ -35,7 +35,7 @@ import dev.cluvex.zedsecure.data.net.NetworkInfo
 import dev.cluvex.zedsecure.platform.fmtLatin
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
-import dev.cluvex.zedsecure.ui.bento.BentoFlag
+import dev.cluvex.zedsecure.ui.glass.GlassFlag
 import dev.cluvex.zedsecure.ui.format.ltrIsolate
 import dev.cluvex.zedsecure.ui.glass.Glass
 import dev.cluvex.zedsecure.ui.glass.GlassBadge
@@ -225,7 +225,7 @@ private fun InfoRow(title: String, value: String, color: Color, icon: androidx.c
         title = title,
         value = value,
         leading = { GlassBadge(color = color, icon = icon) },
-        trailing = flag?.let { code -> { BentoFlag(code, size = 22.dp, corner = 11.dp, container = c.fill2, content = c.label) } },
+        trailing = flag?.let { code -> { GlassFlag(code, size = 22.dp, corner = 11.dp, container = c.fill2, content = c.label) } },
     )
 }
 

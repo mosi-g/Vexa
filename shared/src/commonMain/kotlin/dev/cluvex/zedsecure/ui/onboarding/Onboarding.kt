@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -86,10 +87,10 @@ import dev.cluvex.zedsecure.ui.glass.drawGlassWallpaper
 import dev.cluvex.zedsecure.ui.glass.glassFacets
 import dev.cluvex.zedsecure.ui.glass.glassModule
 import dev.cluvex.zedsecure.ui.glass.glassRim
-import dev.cluvex.zedsecure.ui.noir.NoirFlag
-import dev.cluvex.zedsecure.ui.noir.NoirPalette
-import dev.cluvex.zedsecure.ui.noir.NoirSettingsSwatch
-import dev.cluvex.zedsecure.ui.noir.noirSettingsAccentName
+import dev.cluvex.zedsecure.domain.model.GlassTint
+import dev.cluvex.zedsecure.ui.glass.GlassFlag
+import dev.cluvex.zedsecure.ui.glass.IosColors
+import dev.cluvex.zedsecure.ui.glass.tintName
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -458,7 +459,7 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NoirFlag(region, size = 46.dp)
+                    GlassFlag(region, size = 46.dp, corner = 46.dp / 2, container = c.fill2, content = c.label2)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -505,7 +506,7 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                             .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        NoirFlag(guess.code, size = 26.dp)
+                        GlassFlag(guess.code, size = 26.dp, corner = 26.dp / 2, container = c.fill2, content = c.label2)
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(dev.cluvex.zedsecure.ui.servers.countryName(guess.code), style = GlassType.subhead().copy(fontWeight = FontWeight.SemiBold), color = c.label, maxLines = 1)
@@ -547,7 +548,7 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    NoirFlag(code, size = 34.dp)
+                    GlassFlag(code, size = 34.dp, corner = 34.dp / 2, container = c.fill2, content = c.label2)
                     Spacer(Modifier.width(12.dp))
                     Text(name, style = GlassType.subhead(), color = c.label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(code, style = GlassType.footnote(), color = if (active) c.neonTeal else c.label2)
@@ -695,7 +696,7 @@ private fun RuleSwitch(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (flag != null) {
-            NoirFlag(flag, size = 36.dp)
+            GlassFlag(flag, size = 36.dp, corner = 36.dp / 2, container = c.fill2, content = c.label2)
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -728,22 +729,36 @@ private fun LookStep(settings: AppSettings, onUpdate: ((AppSettings) -> AppSetti
             )
         }
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Eyebrow(stringResource(Res.string.noir_customize_accent))
+            Eyebrow(stringResource(Res.string.glass_accent))
             GlassCard(contentPadding = PaddingValues(14.dp)) {
                 FlowRow(
                     Modifier.fillMaxWidth().selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    NoirPalette.accents.forEach { (accent, color) ->
-                        NoirSettingsSwatch(
-                            color = color,
-                            selected = settings.noir.accent == accent,
-                            label = noirSettingsAccentName(accent),
-                            onClick = { onUpdate { it.copy(noir = it.noir.copy(accent = accent)) } },
-                            modifier = Modifier.size(48.dp),
-                            dot = 30.dp,
-                        )
+                    val c = Glass.colors
+                    GlassTint.entries.forEach { tint ->
+                        val color = IosColors.tint(tint, c.dark)
+                        val selected = settings.glass.tint == tint
+                        val name = stringResource(tintName(tint))
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = name }
+                                .clickable(role = Role.RadioButton) {
+                                    onUpdate { it.copy(glass = it.glass.copy(tint = tint)) }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .then(if (selected) Modifier.border(2.5.dp, color, CircleShape) else Modifier)
+                                    .padding(4.dp)
+                                    .clip(CircleShape)
+                                    .background(color),
+                            )
+                        }
                     }
                 }
             }
@@ -777,7 +792,7 @@ private fun ReadyStep(region: String, applyRules: Boolean, rules: Int) {
         if (region.isNotBlank()) {
             GlassCard(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NoirFlag(region, size = 40.dp)
+                    GlassFlag(region, size = 40.dp, corner = 40.dp / 2, container = c.fill2, content = c.label2)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = GlassType.headline(), color = c.label)

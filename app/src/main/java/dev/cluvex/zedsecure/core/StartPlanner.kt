@@ -306,8 +306,12 @@ class StartPlanner(context: Context) {
             return dev.cluvex.zedsecure.domain.config.PsiphonConfigBuilder.build(
                 profile = psiphon,
                 dataDirPath = dataDir.absolutePath,
-                socksPort = freePort(LocalPorts.PSIPHON_SOCKS),
-                httpPort = freePort(LocalPorts.PSIPHON_HTTP),
+                // Ephemeral backend ports: Psiphon's local
+                // proxies take no password in this config, so
+                // predictable ports would bypass the
+                // authenticated front (LocalPortPicker.pickRandom).
+                socksPort = freeRandomPort(),
+                httpPort = freeRandomPort(),
             )
         }
         profile.masterDnsSettings()?.let {
@@ -377,6 +381,8 @@ class StartPlanner(context: Context) {
     private val reserved = mutableSetOf<Int>()
 
     private fun freePort(preferred: Int): Int = LocalPortPicker.pick(preferred, reserved).also { reserved += it }
+
+    private fun freeRandomPort(): Int = LocalPortPicker.pickRandom(reserved).also { reserved += it }
 
     private fun buildCrossChainWrapper(profile: VpnProfile): String {
         val (inner, outer) = configRepository.crossChainMembers(profile)

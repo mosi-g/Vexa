@@ -143,6 +143,13 @@ class ZedVpnService : VpnService() {
     private var proxyOnly = false
     private var localAuth: dev.cluvex.zedsecure.domain.config.LocalProxyAuth.Credentials? = null
 
+    // True when localAuth is the ephemeral TUN pair; the stored
+    // proxy-only pair must never be reused as TUN credentials
+    // (it is viewable and long-lived), and vice versa a
+    // regenerated stored password must apply on the next
+    // proxy-only start instead of a cached pair.
+    private var localAuthEphemeral = false
+
     private var autoSelectSession = false
     private var networkWatch: android.net.ConnectivityManager.NetworkCallback? = null
     private var networkTypeWatch: android.net.ConnectivityManager.NetworkCallback? = null
@@ -444,11 +451,45 @@ class ZedVpnService : VpnService() {
         localProxyPort = settings.effectiveLocalProxyPort
         hevLogLevel = settings.hevTunLogLevel.value
         hevRwTimeout = settings.hevTunRwTimeout
-        localAuth = if (!proxyOnly && settings.localProxyAuth) {
-            localAuth ?: dev.cluvex.zedsecure.domain.config.LocalProxyAuth.begin()
-        } else {
-            dev.cluvex.zedsecure.domain.config.LocalProxyAuth.end()
-            null
+        // Local proxy auth (default on, Settings toggle): TUN
+        // mode keeps ephemeral per-session credentials; proxy-
+        // only mode uses the stored viewable pair, generating
+        // and persisting it first when blank, so the apps the
+        // user points at the port can be given the password
+        // from Settings > Mode. The same credentials cover the
+        // SOCKS inbound and the HTTP inbound at port+1 (see
+        // LocalProxyAuth.secureXray), including engine fronts:
+        // Tor/Geph/Lantern/Psiphon/Aether sit behind the front,
+        // so their unauthenticated backend listeners are not
+        // the user-facing proxy. Internal probes present
+        // LocalProxyAuth.current either way, so exit
+        // verification and readiness keep working. This never
+        // touches the TUN/kill-switch path: with auth on and a
+        // wrong password an external app simply gets no proxy.
+        localAuth = when (
+            dev.cluvex.zedsecure.domain.config.LocalProxyAuth.decide(settings, proxyOnly)
+        ) {
+            dev.cluvex.zedsecure.domain.config.LocalProxyAuth.Decision.Off -> {
+                dev.cluvex.zedsecure.domain.config.LocalProxyAuth.end()
+                localAuthEphemeral = false
+                null
+            }
+            dev.cluvex.zedsecure.domain.config.LocalProxyAuth.Decision.Ephemeral -> {
+                val existing = localAuth?.takeIf { localAuthEphemeral }
+                localAuthEphemeral = true
+                existing?.also {
+                    dev.cluvex.zedsecure.domain.config.LocalProxyAuth.beginWith(it)
+                } ?: dev.cluvex.zedsecure.domain.config.LocalProxyAuth.begin()
+            }
+            dev.cluvex.zedsecure.domain.config.LocalProxyAuth.Decision.Stored,
+            dev.cluvex.zedsecure.domain.config.LocalProxyAuth.Decision.GenerateAndStore -> {
+                localAuthEphemeral = false
+                val credentials = storedLocalProxyCredentials(settings)
+                LogBus.append(
+                    "I/Proxy-only local proxy requires the password from Settings > Mode",
+                )
+                dev.cluvex.zedsecure.domain.config.LocalProxyAuth.beginWith(credentials)
+            }
         }
 
         if (proxyOnly) {
@@ -574,7 +615,7 @@ class ZedVpnService : VpnService() {
     private fun startTor(settings: AppSettings, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
         val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
         val generation = tunnelGeneration
-        val torPort = LocalPortPicker.pick(LocalPorts.TOR_SOCKS)
+        val torPort = LocalPortPicker.pickRandom()
         val controller = dev.cluvex.zedsecure.core.tor.TorController(
             context = this,
             settings = settings,
@@ -807,6 +848,9 @@ class ZedVpnService : VpnService() {
         singBoxLastUp = 0L
         singBoxLastDown = 0L
         val securedJson = localAuth?.let { dev.cluvex.zedsecure.domain.config.LocalProxyAuth.secureSingBox(configJson, it) } ?: configJson
+        if (dev.cluvex.zedsecure.domain.config.InsecureTls.found(configJson)) {
+            LogBus.append("W/TLS certificate verification is OFF for a server in this config; it can be impersonated")
+        }
         armConnectDeadline("sing-box", SINGBOX_START_TIMEOUT_MS) { !connected }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
@@ -869,6 +913,38 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_FIREFOX -> startFirefox(null, mtu, configJson)
             StartPlanner.KIND_RAKHSH -> startRakhsh(configJson, null, mtu)
         }
+    }
+
+    /**
+     * The stored proxy-only credentials, generating and
+     * persisting any blank half first (through the container
+     * repository, so the settings UI flow sees the same pair
+     * the proxy will demand). Falls back to the generated pair
+     * in memory if persistence fails, rather than starting an
+     * open proxy the user believes is password-protected.
+     */
+    private fun storedLocalProxyCredentials(
+        settings: AppSettings,
+    ): dev.cluvex.zedsecure.domain.config.LocalProxyAuth.Credentials {
+        dev.cluvex.zedsecure.domain.config.LocalProxyAuth.storedCredentials(settings)
+            ?.let { return it }
+        val generated =
+            dev.cluvex.zedsecure.domain.config.LocalProxyAuth.withGeneratedCredentials(settings)
+        val persisted = runCatching {
+            val repo = (application as dev.cluvex.zedsecure.ZedSecureApp)
+                .container.settingsRepository
+            repo.update {
+                dev.cluvex.zedsecure.domain.config.LocalProxyAuth.withGeneratedCredentials(it)
+            }
+            dev.cluvex.zedsecure.domain.config.LocalProxyAuth
+                .storedCredentials(repo.settings.value)
+        }.getOrNull()
+        return persisted
+            ?: dev.cluvex.zedsecure.domain.config.LocalProxyAuth.storedCredentials(generated)
+            ?: dev.cluvex.zedsecure.domain.config.LocalProxyAuth.Credentials(
+                dev.cluvex.zedsecure.domain.config.LocalProxyAuth.DEFAULT_USER,
+                dev.cluvex.zedsecure.domain.config.LocalProxyAuth.generatedPassword(),
+            )
     }
 
     private fun startProxyOnly(configJson: String, socksPort: Int) {
@@ -1003,7 +1079,7 @@ class ZedVpnService : VpnService() {
         }
         val controller = AetherController(this)
         aether = controller
-        val enginePort = LocalPortPicker.pick(LocalPorts.AETHER)
+        val enginePort = LocalPortPicker.pickRandom()
         val port = freePairFor(localProxyPort)
         val egress = XrayJsonBuilder.aetherEgress(
             LocalPortPicker.pick(LocalPorts.AETHER_EGRESS, setOf(enginePort, port, port + 1)),
@@ -1052,7 +1128,7 @@ class ZedVpnService : VpnService() {
         }
         val controller = AetherController(this)
         if (outer) outerAether = controller else aether = controller
-        val enginePort = LocalPortPicker.pick(LocalPorts.AETHER, setOfNotNull(upstreamPort))
+        val enginePort = LocalPortPicker.pickRandom(setOfNotNull(upstreamPort))
         val carrier = upstreamPort?.let { "socks5://127.0.0.1:$it" }
         val handshake = carrier != null && settings.carrierIsHandshake
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -1085,8 +1161,12 @@ class ZedVpnService : VpnService() {
     private fun startLantern(descriptor: ParcelFileDescriptor?, tunMtu: Int, serverTag: String) {
         val controller = LanternController(this)
         lantern = controller
-        val port = LocalPortPicker.pick(LocalPorts.LANTERN)
-        val httpPort = LocalPortPicker.pick(LocalPorts.LANTERN_HTTP, setOf(port))
+        // Backend ports are ephemeral, not the well-known
+        // LocalPorts slots: Lantern's listeners take no
+        // password, so a predictable port would bypass the
+        // authenticated front (see LocalPortPicker.pickRandom).
+        val port = LocalPortPicker.pickRandom()
+        val httpPort = LocalPortPicker.pickRandom(setOf(port))
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             if (!controller.start(port, httpPort, serverTag) || !controller.awaitReady()) {
                 if (lantern !== controller) return@launch
@@ -1102,8 +1182,12 @@ class ZedVpnService : VpnService() {
     private fun startLanternEngine(outer: Boolean, serverTag: String, onReady: (Int) -> Unit) {
         val controller = LanternController(this)
         if (outer) outerLantern = controller else lantern = controller
-        val port = LocalPortPicker.pick(LocalPorts.LANTERN)
-        val httpPort = LocalPortPicker.pick(LocalPorts.LANTERN_HTTP, setOf(port))
+        // Backend ports are ephemeral, not the well-known
+        // LocalPorts slots: Lantern's listeners take no
+        // password, so a predictable port would bypass the
+        // authenticated front (see LocalPortPicker.pickRandom).
+        val port = LocalPortPicker.pickRandom()
+        val httpPort = LocalPortPicker.pickRandom(setOf(port))
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val ok = controller.start(port, httpPort, serverTag) && controller.awaitReady()
             if ((if (outer) outerLantern else lantern) !== controller) return@launch
@@ -1134,8 +1218,12 @@ class ZedVpnService : VpnService() {
         }
         val controller = GephController(this)
         geph = controller
-        val port = LocalPortPicker.pick(LocalPorts.GEPH)
-        val httpPort = LocalPortPicker.pick(LocalPorts.GEPH_HTTP, setOf(port))
+        // Ephemeral backend port (see Lantern above) and no
+        // HTTP listener at all: the front only dials Geph's
+        // SOCKS port, so an unauthenticated HTTP proxy on
+        // loopback would be pure extra surface.
+        val port = LocalPortPicker.pickRandom()
+        val httpPort = 0
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             if (!controller.start(profile, port, httpPort) || !controller.awaitReady()) {
                 if (geph !== controller) return@launch
@@ -1158,8 +1246,12 @@ class ZedVpnService : VpnService() {
         }
         val controller = GephController(this)
         if (outer) outerGeph = controller else geph = controller
-        val port = LocalPortPicker.pick(LocalPorts.GEPH)
-        val httpPort = LocalPortPicker.pick(LocalPorts.GEPH_HTTP, setOf(port))
+        // Ephemeral backend port (see Lantern above) and no
+        // HTTP listener at all: the front only dials Geph's
+        // SOCKS port, so an unauthenticated HTTP proxy on
+        // loopback would be pure extra surface.
+        val port = LocalPortPicker.pickRandom()
+        val httpPort = 0
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val ok = controller.start(profile, port, httpPort) && controller.awaitReady()
             if ((if (outer) outerGeph else geph) !== controller) return@launch
@@ -2290,7 +2382,7 @@ class ZedVpnService : VpnService() {
         notifSettingsJob = scope.launch {
             repository.settings
                 .map { s ->
-                    listOf(s.speedInNotification, s.liveNotification, s.notifChip, s.notifStyle, s.appDesign, s.bento.palette, s.accentColor, s.dynamicColor)
+                    listOf(s.speedInNotification, s.liveNotification, s.notifChip, s.notifStyle, s.accentColor, s.dynamicColor)
                 }
                 .distinctUntilChanged()
                 .drop(1)
@@ -2425,6 +2517,7 @@ class ZedVpnService : VpnService() {
         stopHoldWatch()
         reconnecting = false
         localAuth = null
+        localAuthEphemeral = false
         dev.cluvex.zedsecure.domain.config.LocalProxyAuth.end()
         val tunToClose = tun
         tun = null
@@ -2887,7 +2980,9 @@ class ZedVpnService : VpnService() {
         when (outerKind) {
             VpnManager.KIND_PSIPHON -> {
                 val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
-                val socks = java.util.concurrent.atomic.AtomicInteger(LocalPorts.PSIPHON_SOCKS)
+                val socks = java.util.concurrent.atomic.AtomicInteger(
+                    dev.cluvex.zedsecure.domain.config.PsiphonConfigBuilder.socksPortOf(config) ?: 0,
+                )
                 val c = PsiphonController(
                     service = this,
                     configJson = config,
@@ -2903,7 +2998,7 @@ class ZedVpnService : VpnService() {
             }
             VpnManager.KIND_TOR -> {
                 val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
-                val torPort = LocalPortPicker.pick(LocalPorts.TOR_SOCKS)
+                val torPort = LocalPortPicker.pickRandom()
                 val c = dev.cluvex.zedsecure.core.tor.TorController(
                     context = this,
                     settings = settings,
@@ -3051,7 +3146,7 @@ class ZedVpnService : VpnService() {
             }
             VpnManager.KIND_TOR -> {
                 val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
-                val torPort = LocalPortPicker.pick(LocalPorts.TOR_SOCKS, setOf(carrierPort))
+                val torPort = LocalPortPicker.pickRandom(setOf(carrierPort))
                 val c = dev.cluvex.zedsecure.core.tor.TorController(
                     context = this,
                     settings = settings,
@@ -3080,7 +3175,9 @@ class ZedVpnService : VpnService() {
                 }.getOrNull()
                 if (patched == null) { VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return }
                 val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
-                val socks = java.util.concurrent.atomic.AtomicInteger(LocalPorts.PSIPHON_SOCKS)
+                val socks = java.util.concurrent.atomic.AtomicInteger(
+                    dev.cluvex.zedsecure.domain.config.PsiphonConfigBuilder.socksPortOf(config) ?: 0,
+                )
                 val c = PsiphonController(
                     service = this,
                     configJson = patched,

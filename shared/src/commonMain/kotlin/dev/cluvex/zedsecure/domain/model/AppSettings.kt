@@ -8,7 +8,11 @@ enum class ColorStyle { ZedSecure, TonalSpot, Vibrant, Expressive, Rainbow, Frui
 
 enum class ColorContrast(val level: Double) { Standard(0.0), Medium(0.5), High(1.0) }
 
-enum class AppDesign { Bento, Pixel, Old, Glass, Noir }
+// Liquid Glass is the only design. The enum (and the appDesign
+// field below) stays so stored settings / old backups naming a
+// removed design still decode -- unknown values coerce to Glass
+// (see SettingsRepository / SettingsBackup) instead of failing.
+enum class AppDesign { Glass }
 
 enum class ScreenTransition {
     Fade,
@@ -230,8 +234,6 @@ enum class GeoFilesSource(val repo: String) {
 @Serializable
 data class AppSettings(
 
-    val ai: dev.cluvex.zedsecure.domain.ai.AiSettings = dev.cluvex.zedsecure.domain.ai.AiSettings(),
-
     val themeMode: ThemeMode = ThemeMode.Dark,
     val dynamicColor: Boolean = false,
 
@@ -262,9 +264,7 @@ data class AppSettings(
 
     val appDesign: AppDesign = AppDesign.Glass,
 
-    val bento: BentoPrefs = BentoPrefs(),
     val glass: GlassPrefs = GlassPrefs(),
-    val noir: NoirPrefs = NoirPrefs(),
 
     val connectButtonStyle: ConnectButtonStyle = ConnectButtonStyle.Hero,
 
@@ -536,7 +536,20 @@ data class AppSettings(
     // of those probes and clears the remembered home country.
     val autoGeolocation: Boolean = true,
 
+    // Password on the loopback SOCKS/HTTP proxy, on by default.
+    // In TUN mode the service uses ephemeral per-session
+    // credentials nobody needs to know; in proxy-only mode the
+    // user points other apps at the port, so the credentials
+    // below are the viewable/regeneratable pair those apps use
+    // (generated and persisted on first proxy-only start when
+    // blank). Separate from the LAN-sharing socksUsername/
+    // socksPassword: sharing a password with LAN devices must
+    // not hand out the on-device proxy, and vice versa. The
+    // password is held in memory in plain form; at rest it is
+    // sealed with AtRestSecret (see SettingsRepository).
     val localProxyAuth: Boolean = true,
+    val localProxyUsername: String = "",
+    val localProxyPassword: String = "",
 
     val reconnectOnNetworkChange: Boolean = true,
 ) {
@@ -552,3 +565,30 @@ data class AppSettings(
         val DURATION_PATTERN = Regex("""[1-9]\d*(ms|s|m|h)""")
     }
 }
+
+/**
+ * Proxy passwords (LAN sharing + local proxy) in portable sealed
+ * form for a backup file that leaves this device: device-bound
+ * `ks1:` values would be unreadable after a restore elsewhere,
+ * and plain values would sit in the file in clear text. The
+ * legacy `zsx:` form is obfuscation, not encryption, matching
+ * the AI-key treatment in the same backup.
+ */
+fun AppSettings.portableProxySecrets(): AppSettings = copy(
+    socksPassword = dev.cluvex.zedsecure.crypto.AtRestSecret.portable(
+        dev.cluvex.zedsecure.crypto.AtRestSecret.seal(socksPassword),
+    ),
+    localProxyPassword = dev.cluvex.zedsecure.crypto.AtRestSecret.portable(
+        dev.cluvex.zedsecure.crypto.AtRestSecret.seal(localProxyPassword),
+    ),
+)
+
+/**
+ * Inverse of [portableProxySecrets] on restore. Plain values
+ * from backups written before sealing pass through unchanged;
+ * they are sealed at rest by the settings repository on save.
+ */
+fun AppSettings.openedProxySecrets(): AppSettings = copy(
+    socksPassword = dev.cluvex.zedsecure.crypto.AtRestSecret.open(socksPassword),
+    localProxyPassword = dev.cluvex.zedsecure.crypto.AtRestSecret.open(localProxyPassword),
+)

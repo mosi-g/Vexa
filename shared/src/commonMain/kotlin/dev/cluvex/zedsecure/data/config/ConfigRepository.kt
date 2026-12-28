@@ -47,6 +47,8 @@ import dev.cluvex.zedsecure.domain.config.SingBoxJson
 import dev.cluvex.zedsecure.domain.config.SingBoxLinks
 import dev.cluvex.zedsecure.domain.config.ServerIdentity
 import dev.cluvex.zedsecure.domain.config.ClashYaml
+import dev.cluvex.zedsecure.domain.config.ImportWarningSet
+import dev.cluvex.zedsecure.domain.config.ImportWarnings
 import dev.cluvex.zedsecure.domain.config.SingBoxOnlyServers
 import dev.cluvex.zedsecure.domain.config.SubscriptionPreset
 import dev.cluvex.zedsecure.domain.config.Subscription
@@ -103,6 +105,16 @@ class CrossChainUdpUnsupportedException(val protocol: String, val carrier: Strin
     Exception("$protocol needs UDP, which $carrier cannot relay")
 
 private const val AMNEZIA_WARP_PENDING_KEY = "amnezia_warp_pending"
+
+/**
+ * Asks the user to confirm import warnings (insecure TLS, an
+ * `http://` subscription download, raw-config leak risks).
+ * Returns true to proceed. A null confirmer means nobody can be
+ * asked (unattended auto-update): the import then fails closed
+ * unless the user already confirmed that warning kind for that
+ * subscription, which is recorded on the subscription itself.
+ */
+typealias ImportWarningConfirmer = suspend (ImportWarningSet) -> Boolean
 
 class ConfigRepository(private val store: KeyValueStore) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -1647,8 +1659,9 @@ class ConfigRepository(private val store: KeyValueStore) {
     suspend fun installWhiteDnsSubscription(
         url: String,
         existingSubId: String? = null,
+        confirmWarnings: ImportWarningConfirmer? = null,
     ): Result<Subscription> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val link = url.trim()
             // The panel hands out two shapes: an https subscription
             // link to fetch, and a direct profile link
@@ -1668,6 +1681,15 @@ class ConfigRepository(private val store: KeyValueStore) {
             ) { "whitedns subscription: paste the panel subscription or profile link" }
             val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
                 ?: _subscriptions.value.firstOrNull { it.isWhiteDns && it.url == link }
+            // An http:// panel link is confirmed before anything is
+            // saved or downloaded; unattended refresh fails closed.
+            if (!direct) {
+                confirmImportWarnings(
+                    existing?.id,
+                    ImportWarnings.forSubscriptionUrl(link),
+                    confirmWarnings,
+                )
+            }
             val subId = existing?.id ?: newId()
             val host = if (direct) {
                 "WhiteDNS"
@@ -1682,6 +1704,8 @@ class ConfigRepository(private val store: KeyValueStore) {
             )).copy(
                 url = link,
                 kind = Subscription.KIND_WHITEDNS,
+                cleartextConfirmed = existing?.cleartextConfirmed == true ||
+                    ImportWarnings.isCleartextHttp(link),
             )
             if (existing == null) {
                 _subscriptions.value = _subscriptions.value + sub
@@ -1716,6 +1740,9 @@ class ConfigRepository(private val store: KeyValueStore) {
                         "whitedns subscription: no supported configs in the panel answer",
                     )
                 }
+                // Fetched configs are confirmed before they replace
+                // the old ones; declining keeps the old servers.
+                confirmImportWarnings(subId, ImportWarnings.forFetchedBody(body), confirmWarnings)
                 commitStaged(subId, staging, previous)
                 if (previousActive != null && profile(previousActive) == null) {
                     val name = previous.firstOrNull { it.id == previousActive }?.name
@@ -1744,14 +1771,20 @@ class ConfigRepository(private val store: KeyValueStore) {
                     if (it.id == subId) installed else it
                 }
                 persistSubscriptions()
-                installed
+                Result.success(installed)
             } catch (e: Exception) {
+                _profiles.update { list -> list.filterNot { it.subscriptionId == STAGING + subId } }
+                persistProfiles()
                 if (existing == null) {
                     _subscriptions.value = _subscriptions.value.filterNot { it.id == subId }
                     persistSubscriptions()
                 }
                 throw e
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -2614,8 +2647,56 @@ class ConfigRepository(private val store: KeyValueStore) {
         if (persist) persistProfiles()
     }
 
-    suspend fun importPasted(text: String): Result<PastedImport> {
-        subscriptionUrlIn(text)?.let { return importSubscriptionUrl(it, name = null) }
+    /**
+     * Gate for [warnings] on a subscription: kinds already recorded
+     * as confirmed for it pass; the rest need [confirmWarnings] to
+     * approve, and that approval is recorded for later unattended
+     * updates. No confirmer (auto-update) fails closed.
+     */
+    private suspend fun confirmImportWarnings(
+        subscriptionId: String?,
+        warnings: ImportWarningSet,
+        confirmWarnings: ImportWarningConfirmer?,
+    ): ImportWarningSet {
+        if (warnings.isEmpty) return warnings
+        val sub = subscriptionId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
+        val pending = warnings.minusConfirmed(
+            insecureTlsConfirmed = sub?.insecureTlsConfirmed == true,
+            cleartextConfirmed = sub?.cleartextConfirmed == true,
+            rawLeakConfirmed = sub?.rawLeakConfirmed == true,
+        )
+        if (pending.isEmpty) return warnings
+        if (confirmWarnings == null) {
+            LogBus.append(
+                "W/Subscription update skipped: it needs explicit confirmation " +
+                    "(insecure TLS, http download, or raw-config risks) in a manual refresh",
+            )
+            throw ImportWarningRequiredException(pending)
+        }
+        if (!confirmWarnings(pending)) throw ImportWarningDeclinedException()
+        if (sub != null) recordImportConfirmations(sub.id, pending)
+        return warnings
+    }
+
+    private fun recordImportConfirmations(subscriptionId: String, confirmed: ImportWarningSet) {
+        _subscriptions.value = _subscriptions.value.map {
+            if (it.id != subscriptionId) it else it.copy(
+                cleartextConfirmed = it.cleartextConfirmed || confirmed.cleartextSubscription,
+                insecureTlsConfirmed = it.insecureTlsConfirmed || confirmed.insecureTls,
+                rawLeakConfirmed = it.rawLeakConfirmed || confirmed.leakRisks.isNotEmpty(),
+            )
+        }
+        persistSubscriptions()
+    }
+
+    suspend fun importPasted(
+        text: String,
+        confirmWarnings: ImportWarningConfirmer? = null,
+        cleartextConfirmed: Boolean = false,
+    ): Result<PastedImport> {
+        subscriptionUrlIn(text)?.let {
+            return importSubscriptionUrl(it, name = null, confirmWarnings = confirmWarnings, cleartextConfirmed = cleartextConfirmed)
+        }
         val parsed = runCatching {
             lastImportDuplicates = 0
             val added = importText(text).getOrThrow()
@@ -2623,17 +2704,43 @@ class ConfigRepository(private val store: KeyValueStore) {
         }
         if (parsed.getOrNull()?.let { it.count > 0 || it.duplicates > 0 } == true) return parsed
         val url = soleUrlIn(text) ?: return parsed
-        return importSubscriptionUrl(url, name = null, keepIfUnreachable = false)
+        return importSubscriptionUrl(
+            url,
+            name = null,
+            keepIfUnreachable = false,
+            confirmWarnings = confirmWarnings,
+            cleartextConfirmed = cleartextConfirmed,
+        )
     }
 
     suspend fun importSubscriptionUrl(
         url: String,
         name: String?,
         keepIfUnreachable: Boolean = true,
+        confirmWarnings: ImportWarningConfirmer? = null,
+        cleartextConfirmed: Boolean = false,
     ): Result<PastedImport> = runCatching {
         val existing = _subscriptions.value.firstOrNull { it.url.equals(url, ignoreCase = true) }
-        val sub = existing ?: addSubscription(name = name?.trim().orEmpty(), url = url)
-        val added = updateSubscription(sub.id).getOrElse { e ->
+        // An http:// subscription is confirmed before the
+        // subscription is saved or anything is downloaded.
+        if (!cleartextConfirmed) {
+            confirmImportWarnings(existing?.id, ImportWarnings.forSubscriptionUrl(url), confirmWarnings)
+        } else if (existing != null && ImportWarnings.isCleartextHttp(url) && !existing.cleartextConfirmed) {
+            recordImportConfirmations(existing.id, ImportWarningSet(cleartextSubscription = true))
+        }
+        val sub = existing ?: addSubscription(
+            name = name?.trim().orEmpty(),
+            url = url,
+            cleartextConfirmed = ImportWarnings.isCleartextHttp(url),
+        )
+        val added = updateSubscription(sub.id, confirmWarnings).getOrElse { e ->
+            // Declining a fetched-config warning saves nothing: a
+            // just-added subscription is removed again, and the
+            // decline is reported as itself, not as a fetch failure.
+            if (e is ImportWarningDeclinedException || e is ImportWarningRequiredException) {
+                if (existing == null) removeSubscription(sub.id)
+                throw e
+            }
             val savedForLater = existing == null && keepIfUnreachable && e is SubscriptionUnreachableException
             if (existing == null && !savedForLater) removeSubscription(sub.id)
             throw SubscriptionNotFetchedException(
@@ -2649,6 +2756,14 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     class SubscriptionUnreachableException(cause: Throwable) : Exception(cause.message, cause)
 
+    /** Warnings need confirmation but nobody can be asked (auto-update). */
+    class ImportWarningRequiredException(val warnings: ImportWarningSet) :
+        Exception("import warnings need explicit confirmation")
+
+    /** The user saw the import warnings and cancelled; nothing was saved. */
+    class ImportWarningDeclinedException :
+        Exception("import cancelled at the warning confirmation")
+
     class SubscriptionNotFetchedException(
         val name: String,
         val savedForLater: Boolean,
@@ -2663,12 +2778,18 @@ class ConfigRepository(private val store: KeyValueStore) {
         val duplicates: Int = 0,
     )
 
-    fun addSubscription(name: String, url: String, userAgent: String? = null): Subscription {
+    fun addSubscription(
+        name: String,
+        url: String,
+        userAgent: String? = null,
+        cleartextConfirmed: Boolean = false,
+    ): Subscription {
         val sub = Subscription(
             id = newId(),
             name = name.ifBlank { url.take(40) },
             url = url.trim(),
             userAgent = userAgent?.trim()?.takeIf { it.isNotBlank() },
+            cleartextConfirmed = cleartextConfirmed,
         )
         _subscriptions.value = _subscriptions.value + sub
         persistSubscriptions()
@@ -2717,18 +2838,28 @@ class ConfigRepository(private val store: KeyValueStore) {
         userAgent: String?,
         newUrl: String? = null,
         preset: dev.cluvex.zedsecure.domain.config.SubscriptionPreset? = null,
+        cleartextConfirmed: Boolean = false,
     ) {
         val trimmedName = newName.trim()
         val trimmedUa = userAgent?.trim()?.takeIf { it.isNotBlank() }
         val trimmedUrl = newUrl?.trim()?.takeIf { it.isNotBlank() }
         _subscriptions.value = _subscriptions.value.map {
             if (it.id != id) it
-            else it.copy(
-                name = trimmedName.ifEmpty { it.name },
-                url = trimmedUrl ?: it.url,
-                userAgent = trimmedUa,
-                preset = preset ?: it.preset,
-            )
+            else {
+                // A new URL is a new provider: earlier warning
+                // confirmations do not carry over to it.
+                val urlChanged = trimmedUrl != null && trimmedUrl != it.url
+                it.copy(
+                    name = trimmedName.ifEmpty { it.name },
+                    url = trimmedUrl ?: it.url,
+                    userAgent = trimmedUa,
+                    preset = preset ?: it.preset,
+                    cleartextConfirmed = if (urlChanged) cleartextConfirmed
+                    else it.cleartextConfirmed || cleartextConfirmed,
+                    insecureTlsConfirmed = if (urlChanged) false else it.insecureTlsConfirmed,
+                    rawLeakConfirmed = if (urlChanged) false else it.rawLeakConfirmed,
+                )
+            }
         }
         persistSubscriptions()
     }
@@ -2865,12 +2996,15 @@ class ConfigRepository(private val store: KeyValueStore) {
      * an account card runs — account subscriptions have no fetchable
      * URL (`windscribe://…` / `proton://account` are placeholders).
      */
-    private suspend fun refreshAccountSubscription(sub: Subscription): Result<Int> =
+    private suspend fun refreshAccountSubscription(
+        sub: Subscription,
+        confirmWarnings: ImportWarningConfirmer? = null,
+    ): Result<Int> =
         withContext(Dispatchers.IO) {
             try {
                 val count = if (sub.isWhiteDns) {
                     // Panel link account: refresh is a re-fetch of the link.
-                    installWhiteDnsSubscription(sub.url, existingSubId = sub.id)
+                    installWhiteDnsSubscription(sub.url, existingSubId = sub.id, confirmWarnings = confirmWarnings)
                         .getOrThrow().serverCount
                 } else if (sub.isRakhsh) {
                     reinstallRakhshSubscription(sub.id)
@@ -2976,21 +3110,37 @@ class ConfigRepository(private val store: KeyValueStore) {
             }
         }
 
-    suspend fun updateSubscription(id: String): Result<Int> {
+    suspend fun updateSubscription(
+        id: String,
+        confirmWarnings: ImportWarningConfirmer? = null,
+    ): Result<Int> {
         val known = _subscriptions.value.firstOrNull { it.id == id }
         if (known != null && known.isAccount) {
-            return refreshAccountSubscription(known)
+            return refreshAccountSubscription(known, confirmWarnings)
+        }
+        // An http:// download is confirmed before it starts; with
+        // no confirmer (auto-update) and no recorded confirmation
+        // this fails closed and nothing is fetched.
+        if (known != null && known.url.isNotBlank()) {
+            try {
+                confirmImportWarnings(id, ImportWarnings.forSubscriptionUrl(known.url), confirmWarnings)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return Result.failure(e)
+            }
         }
         return withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val sub = _subscriptions.value.firstOrNull { it.id == id }
                 ?: throw IllegalArgumentException("unknown subscription")
 
-            if (sub.url.isBlank()) return@runCatching 0
+            if (sub.url.isBlank()) return@withContext Result.success(0)
             val primaryUa = resolveUa(sub.userAgent)
             val response = runCatching { fetch(sub.url, primaryUa) }
                 .getOrElse { throw SubscriptionUnreachableException(it) }
             val body = response.body
+            val fetchedBodies = mutableListOf(body)
             var meta = SubscriptionHeaders.parse(response.headers)
 
             val previous = _profiles.value.filter { it.subscriptionId == id }
@@ -3011,6 +3161,7 @@ class ConfigRepository(private val store: KeyValueStore) {
                     if (!seenBodies.add(retry.body)) continue
                     added = importText(retry.body, subscriptionId = staging).getOrElse { 0 }
                     if (added > 0) {
+                        fetchedBodies += retry.body
                         answeredUa = fallbackUa
                         if (!SubscriptionHeaders.parse(retry.headers).isEmpty) {
                             meta = SubscriptionHeaders.parse(retry.headers)
@@ -3027,7 +3178,25 @@ class ConfigRepository(private val store: KeyValueStore) {
             }
 
             if (answeredUa.startsWith(V2RAYNG_UA_PREFIX)) {
-                added += runCatching { addMissingProtocols(id, staging, sub.url) }.getOrDefault(0)
+                added += runCatching { addMissingProtocols(id, staging, sub.url, fetchedBodies) }.getOrDefault(0)
+            }
+
+            // Fetched configs (insecure TLS / raw-config risks) are
+            // confirmed before they replace the old servers;
+            // declining or unattended auto-update keeps the old
+            // servers and commits nothing.
+            val clearedWarnings = try {
+                confirmImportWarnings(
+                    id,
+                    fetchedBodies.fold(ImportWarningSet()) { acc, fetched ->
+                        acc + ImportWarnings.forFetchedBody(fetched)
+                    },
+                    confirmWarnings,
+                )
+            } catch (e: Exception) {
+                _profiles.update { list -> list.filterNot { it.subscriptionId == staging } }
+                persistProfiles()
+                throw e
             }
 
             commitStaged(id, staging, previous)
@@ -3038,7 +3207,7 @@ class ConfigRepository(private val store: KeyValueStore) {
                     ?.let { setActive(it.id) }
             }
 
-            added += replaceSingBoxPlaceholders(id, sub.url)
+            added += replaceSingBoxPlaceholders(id, sub.url, clearedWarnings)
             reuseIdentities(id, previous)
             val activeNow = _activeId.value
             when {
@@ -3059,12 +3228,21 @@ class ConfigRepository(private val store: KeyValueStore) {
                 }
             }
             persistSubscriptions()
-            added
+            Result.success(added)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
         }
     }
 
-    private fun addMissingProtocols(subscriptionId: String, staging: String, url: String): Int {
+    private fun addMissingProtocols(
+        subscriptionId: String,
+        staging: String,
+        url: String,
+        fetchedBodies: MutableList<String>,
+    ): Int {
         val staged = _profiles.value.filter { it.subscriptionId == staging }
         if (staged.isEmpty() || staged.any { SingBoxOnlyServers.isPlaceholder(it) }) return 0
         val families = staged.mapNotNullTo(HashSet()) { SingBoxOnlyServers.familyOf(it) }
@@ -3082,6 +3260,7 @@ class ConfigRepository(private val store: KeyValueStore) {
                     "${candidate.address.lowercase()}:${candidate.port}" !in endpoints
             }.mapTo(HashSet()) { it.id }
             if (keep.isEmpty()) return 0
+            fetchedBodies += body
             _profiles.update { list ->
                 list.mapNotNull { profile ->
                     when {
@@ -3099,11 +3278,27 @@ class ConfigRepository(private val store: KeyValueStore) {
         }
     }
 
-    private fun replaceSingBoxPlaceholders(subscriptionId: String, url: String): Int {
+    private fun replaceSingBoxPlaceholders(
+        subscriptionId: String,
+        url: String,
+        clearedWarnings: ImportWarningSet,
+    ): Int {
         val imported = _profiles.value.filter { it.subscriptionId == subscriptionId }
         val placeholders = imported.filter { SingBoxOnlyServers.isPlaceholder(it) }
         if (placeholders.isEmpty()) return 0
         val body = fetchSingBox(url) ?: return 0
+        // This extra fetch must not smuggle in a warning kind the
+        // user has not confirmed; if it would, keep the
+        // placeholders instead of committing unwarned configs.
+        val pending = ImportWarnings.forFetchedBody(body).minusConfirmed(
+            insecureTlsConfirmed = clearedWarnings.insecureTls,
+            cleartextConfirmed = true,
+            rawLeakConfirmed = clearedWarnings.leakRisks.isNotEmpty(),
+        )
+        if (!pending.isEmpty) {
+            LogBus.append("W/Subscription sing-box servers skipped: unconfirmed import warnings")
+            return 0
+        }
         if (SingBoxJson.shapeOf(body) == SingBoxJson.Shape.None) return 0
         val missing = SingBoxOnlyServers.missing(imported, SingBoxJson.servers(body))
         if (missing.isEmpty()) return 0
@@ -3152,7 +3347,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         return ok
     }
 
-    suspend fun updateAllSubscriptions(): Int {
+    suspend fun updateAllSubscriptions(confirmWarnings: ImportWarningConfirmer? = null): Int {
         var total = 0
         // Windscribe buckets refresh as one account: one fetch
         // reinstalls every protocol sub, so dedupe by username.
@@ -3161,7 +3356,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             if (sub.isWindscribe && !seenWindscribe.add(sub.windscribeUsername)) {
                 return@forEach
             }
-            updateSubscription(sub.id).onSuccess { total += it }
+            updateSubscription(sub.id, confirmWarnings).onSuccess { total += it }
         }
         return total
     }

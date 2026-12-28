@@ -53,9 +53,7 @@ import org.jetbrains.compose.resources.stringResource
  * are sealed by the repository, so rescanning (here or via the
  * account refresh button) never re-registers.
  *
- * Rendered through [AccountSheet], so Noir gets its own sheet
- * chrome and Bento / Pixel / Old / Glass the themed modal sheet;
- * the content and controls are the same in every design.
+ * Rendered through [AccountSheet] (the Glass modal sheet).
  */
 @Composable
 fun AmneziaSheet(

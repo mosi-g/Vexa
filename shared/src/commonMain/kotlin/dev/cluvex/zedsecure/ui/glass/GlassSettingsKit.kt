@@ -63,7 +63,6 @@ private fun artLook(key: String): ArtLook? = when (key) {
     "appearance" -> ArtLook(IosColors::cyan, GlassIcons.Palette)
     "mode" -> ArtLook(IosColors::green, GlassIcons.Shield)
     "monitor" -> ArtLook(IosColors::red, GlassIcons.Waveform)
-    "ai" -> ArtLook(IosColors::purple, GlassIcons.Sparkles)
     "routing" -> ArtLook(IosColors::orange, GlassIcons.Routing)
     "setup" -> ArtLook(IosColors::mint, GlassIcons.Wand)
     "per-app" -> ArtLook(IosColors::purple, GlassIcons.Apps)

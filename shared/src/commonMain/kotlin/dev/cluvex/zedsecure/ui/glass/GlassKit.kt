@@ -36,8 +36,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -89,6 +92,10 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.isRenderEffectSupported
 import com.kyant.backdrop.shadow.Shadow
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import dev.cluvex.zedsecure.shared.resources.Res
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -341,6 +348,55 @@ fun Modifier.glassPress(source: InteractionSource, scale: Float = 1.07f): Modifi
     return graphicsLayer {
         scaleX = s
         scaleY = s
+    }
+}
+
+/**
+ * Country flag in a rounded tile (SVG from composeResources, code
+ * letters as fallback). Formerly borrowed from the removed Bento
+ * design; rendering is unchanged, defaults now come from Glass.
+ */
+@Composable
+fun GlassFlag(
+    countryCode: String?,
+    modifier: Modifier = Modifier,
+    size: Dp = 38.dp,
+    corner: Dp = 13.dp,
+    fallback: String? = null,
+    container: Color = Glass.colors.fill2,
+    content: Color = Glass.colors.label,
+) {
+    val code = countryCode?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } }
+    var bytes by remember(code) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(code) {
+        bytes = code?.let { runCatching { Res.readBytes("files/flags/${it.lowercase()}.svg") }.getOrNull() }
+    }
+    val shape = RoundedCornerShape(corner)
+    val context = LocalPlatformContext.current
+    Box(
+        modifier
+            .size(size)
+            .clip(shape)
+            .background(container)
+            .border(1.dp, content.copy(alpha = 0.12f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val data = bytes
+        if (data != null) {
+            AsyncImage(
+                model = remember(data) { ImageRequest.Builder(context).data(data).build() },
+                contentDescription = code,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        } else {
+            Text(
+                (fallback ?: code ?: "··").take(3),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = (size.value * 0.32f).sp, fontWeight = FontWeight.Bold),
+                color = content,
+                maxLines = 1,
+            )
+        }
     }
 }
 

@@ -2,7 +2,6 @@
 
 package dev.cluvex.zedsecure.ui.settings
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,8 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialShapes
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -23,22 +20,16 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cluvex.zedsecure.platform.AppInfo
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
-import dev.cluvex.zedsecure.ui.bento.Bento
-import dev.cluvex.zedsecure.ui.bento.BentoCard
-import dev.cluvex.zedsecure.ui.bento.BentoToneKind
-import dev.cluvex.zedsecure.ui.bento.BentoType
 import dev.cluvex.zedsecure.ui.glass.Glass
 import dev.cluvex.zedsecure.ui.glass.GlassType
 import dev.cluvex.zedsecure.ui.glass.glassCell
 import dev.cluvex.zedsecure.ui.glass.glassHighlight
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val VEXA_URL = "https://github.com/mosi-g/Vexa"
@@ -73,12 +64,7 @@ internal fun AboutPage(contentPadding: PaddingValues, modifier: Modifier) {
 private fun AboutHero() {
     val name = stringResource(Res.string.app_name)
     val version = stringResource(Res.string.about_version, AppInfo.versionName)
-    when {
-        dev.cluvex.zedsecure.ui.noir.Noir.active -> dev.cluvex.zedsecure.ui.noir.NoirToolsAboutHero(name, version, "")
-        Glass.active -> GlassHero(name, version)
-        Bento.active -> BentoHero(name, version, "")
-        else -> PixelHero(name, version, "")
-    }
+    GlassHero(name, version)
 }
 
 @Composable
@@ -117,78 +103,9 @@ private fun GlassHero(name: String, version: String) {
 }
 
 @Composable
-private fun BentoHero(name: String, version: String, builtOn: String) {
-    val c = Bento.colors
-    BentoCard(
-        tone = c.tone(BentoToneKind.Stage),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
-        motif = MaterialShapes.Cookie9Sided,
-        motifSize = 220.dp,
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Image(
-            painterResource(Res.drawable.ic_zed_mark),
-            contentDescription = null,
-            modifier = Modifier.size(72.dp),
-        )
-        Text(name, style = BentoType.display(), color = c.tone(BentoToneKind.Stage).content)
-        Text(version, style = BentoType.rowTitle(), color = c.tone(BentoToneKind.Stage).content.copy(alpha = 0.86f))
-        Text(builtOn, style = BentoType.body(), color = c.tone(BentoToneKind.Stage).content.copy(alpha = 0.72f))
-    }
-}
-
-@Composable
-private fun PixelHero(name: String, version: String, builtOn: String) {
-    Column(
-        Modifier
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(32.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 24.dp, vertical = 26.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Image(
-            painterResource(Res.drawable.ic_zed_mark),
-            contentDescription = null,
-            modifier = Modifier.size(92.dp).clip(RoundedCornerShape(24.dp)),
-        )
-        Box(Modifier.size(6.dp))
-        Text(
-            name,
-            style = MaterialTheme.typography.headlineMediumEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            version,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-            builtOn,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
 private fun AboutFootnote(text: String) {
-    val color = when {
-        dev.cluvex.zedsecure.ui.noir.Noir.active -> dev.cluvex.zedsecure.ui.noir.Noir.colors.text3
-        Glass.active -> Glass.colors.label3
-        Bento.active -> Bento.colors.muted
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val style = when {
-        dev.cluvex.zedsecure.ui.noir.Noir.active -> dev.cluvex.zedsecure.ui.noir.NoirType.caption(12.5.sp)
-        Glass.active -> GlassType.footnote()
-        Bento.active -> BentoType.body()
-        else -> MaterialTheme.typography.bodySmall
-    }
+    val color = Glass.colors.label3
+    val style = GlassType.footnote()
     Text(
         text,
         style = style,

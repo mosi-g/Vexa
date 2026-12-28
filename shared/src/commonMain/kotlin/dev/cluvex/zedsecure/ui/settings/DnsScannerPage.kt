@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,12 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.foundation.border
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,15 +69,6 @@ import dev.cluvex.zedsecure.ui.glass.GlassIcons
 import dev.cluvex.zedsecure.ui.glass.IosColors
 import dev.cluvex.zedsecure.ui.glass.glassCell
 import dev.cluvex.zedsecure.ui.glass.glassHighlight
-import dev.cluvex.zedsecure.ui.noir.Noir
-import dev.cluvex.zedsecure.ui.noir.NoirButton
-import dev.cluvex.zedsecure.ui.noir.NoirButtonKind
-import dev.cluvex.zedsecure.ui.noir.NoirChip
-import dev.cluvex.zedsecure.ui.noir.NoirOdometer
-import dev.cluvex.zedsecure.ui.noir.NoirSearchField
-import dev.cluvex.zedsecure.ui.noir.NoirShapes
-import dev.cluvex.zedsecure.ui.noir.NoirToolsLtr
-import dev.cluvex.zedsecure.ui.noir.NoirType
 import dev.cluvex.zedsecure.ui.platform.BackHandler
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.Platform
@@ -961,19 +947,9 @@ private fun ResultTools(
 
 @Composable
 private fun SearchBox(query: String, onQuery: (String) -> Unit) {
-    if (Noir.active) {
-        NoirSearchField(
-            value = query,
-            onValueChange = onQuery,
-            placeholder = stringResource(Res.string.dnsscan_search),
-            clearLabel = stringResource(Res.string.action_cancel),
-        )
-        return
-    }
-    val glass = Glass.active
-    val fill = if (glass) Glass.colors.fill2 else MaterialTheme.colorScheme.surfaceContainerHighest
-    val text = if (glass) Glass.colors.label else MaterialTheme.colorScheme.onSurface
-    val hint = if (glass) Glass.colors.label3 else MaterialTheme.colorScheme.onSurfaceVariant
+    val fill = Glass.colors.fill2
+    val text = Glass.colors.label
+    val hint = Glass.colors.label3
     Row(
         Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(20.dp)).background(fill).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -996,23 +972,8 @@ private fun SearchBox(query: String, onQuery: (String) -> Unit) {
 
 @Composable
 private fun ScanChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    if (Noir.active) {
-        NoirChip(label = label, selected = selected, onClick = onClick)
-        return
-    }
-    val glass = Glass.active
-    val fill = when {
-        glass && selected -> Glass.colors.tint
-        glass -> Glass.colors.fill2
-        selected -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHighest
-    }
-    val text = when {
-        glass && selected -> Color.White
-        glass -> Glass.colors.label
-        selected -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val fill = if (selected) Glass.colors.tint else Glass.colors.fill2
+    val text = if (selected) Color.White else Glass.colors.label
     Text(
         label,
         color = text,
@@ -1037,35 +998,12 @@ private fun duration(ms: Long): String {
 
 @Composable
 private fun ScanStatus(state: ScanState) {
-    val glass = Glass.active
-    val noir = Noir.active
-    val n = Noir.colors
-    val shape = if (noir) NoirShapes.card() else RoundedCornerShape(if (glass) 26.dp else 28.dp)
-    val label = when {
-        noir -> n.text
-        glass -> Glass.colors.label
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val muted = when {
-        noir -> n.text2
-        glass -> Glass.colors.label2
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val accent = when {
-        noir -> n.accent
-        glass -> Glass.colors.tint
-        else -> MaterialTheme.colorScheme.primary
-    }
-    val danger = when {
-        noir -> n.bad
-        glass -> Glass.colors.red
-        else -> MaterialTheme.colorScheme.error
-    }
-    val surface = when {
-        noir -> Modifier.clip(shape).background(n.raised).border(1.dp, n.line, shape)
-        glass -> Modifier.glassCell(Glass.colors, shape)
-        else -> Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-    }
+    val shape = RoundedCornerShape(26.dp)
+    val label = Glass.colors.label
+    val muted = Glass.colors.label2
+    val accent = Glass.colors.tint
+    val danger = Glass.colors.red
+    val surface = Modifier.glassCell(Glass.colors, shape)
     val p = state.progress
     Column(
         Modifier
@@ -1127,119 +1065,58 @@ private fun ScanStatus(state: ScanState) {
 @Composable
 private fun Stat(title: String, value: String, label: Color, muted: Color) {
     Column(Modifier.width(96.dp)) {
-        if (Noir.active) {
-            NoirToolsLtr {
-                NoirOdometer(
-                    value.filterNot { it in '\u2066'..'\u2069' },
-                    style = NoirType.mono(16.sp, FontWeight.SemiBold),
-                    color = label,
-                )
-            }
-        } else {
-            Text(value, color = label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
+        Text(value, color = label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    
         Text(title, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-
 @Composable
 private fun ApplyButton(onClick: () -> Unit) {
     val text = stringResource(Res.string.dnsscan_apply)
-    if (Noir.active) {
-        NoirButton(
-            text = text,
-            onClick = onClick,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
-            kind = NoirButtonKind.Accent,
-            icon = GlassIcons.CheckCircle,
-            height = 54.dp,
-        )
-        return
-    }
-    if (Glass.active) {
-        val fill = Glass.colors.green
-        val shape = RoundedCornerShape(percent = 50)
-        Row(
-            Modifier
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .fillMaxWidth()
-                .height(54.dp)
-                .shadow(12.dp, shape, clip = false, ambientColor = fill.copy(alpha = 0.5f), spotColor = fill.copy(alpha = 0.5f))
-                .clip(shape)
-                .background(fill)
-                .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.24f), 0.52f to Color.Transparent))
-                .glassHighlight(shape, Color.White.copy(alpha = 0.55f))
-                .clickable(onClick = onClick),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(GlassIcons.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-            Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-        }
-        return
-    }
-    Button(
-        onClick = onClick,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().heightIn(min = 56.dp),
-        shape = RoundedCornerShape(28.dp),
+    val fill = Glass.colors.green
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .fillMaxWidth()
+            .height(54.dp)
+            .shadow(12.dp, shape, clip = false, ambientColor = fill.copy(alpha = 0.5f), spotColor = fill.copy(alpha = 0.5f))
+            .clip(shape)
+            .background(fill)
+            .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.24f), 0.52f to Color.Transparent))
+            .glassHighlight(shape, Color.White.copy(alpha = 0.55f))
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        Icon(GlassIcons.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
     }
 }
 
 @Composable
 private fun ScanButton(running: Boolean, busy: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
     val text = stringResource(if (running) Res.string.dnsscan_stop else if (busy) Res.string.dnsscan_fetching else Res.string.dnsscan_start)
-    if (Noir.active) {
-        NoirButton(
-            text = text,
-            onClick = if (running) onStop else onStart,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
-            kind = if (running) NoirButtonKind.Danger else NoirButtonKind.Primary,
-            icon = if (running) GlassIcons.Stop else GlassIcons.Scope,
-            busy = busy && !running,
-            height = 54.dp,
-        )
-        return
-    }
-    if (Glass.active) {
-        val c = Glass.colors
-        val fill = if (running) c.red else c.tint
-        val shape = RoundedCornerShape(percent = 50)
-        Row(
-            Modifier
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .fillMaxWidth()
-                .height(54.dp)
-                .shadow(12.dp, shape, clip = false, ambientColor = fill.copy(alpha = 0.5f), spotColor = fill.copy(alpha = 0.5f))
-                .clip(shape)
-                .background(fill)
-                .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.24f), 0.52f to Color.Transparent))
-                .glassHighlight(shape, Color.White.copy(alpha = 0.55f))
-                .clickable(onClick = if (running) onStop else onStart),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(if (running) GlassIcons.Stop else GlassIcons.Scope, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-            Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-        }
-        return
-    }
-    Button(
-        onClick = if (running) onStop else onStart,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().heightIn(min = 56.dp),
-        shape = RoundedCornerShape(28.dp),
-        colors = if (running) {
-            ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            )
-        } else {
-            ButtonDefaults.buttonColors()
-        },
+    val c = Glass.colors
+    val fill = if (running) c.red else c.tint
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .fillMaxWidth()
+            .height(54.dp)
+            .shadow(12.dp, shape, clip = false, ambientColor = fill.copy(alpha = 0.5f), spotColor = fill.copy(alpha = 0.5f))
+            .clip(shape)
+            .background(fill)
+            .background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.24f), 0.52f to Color.Transparent))
+            .glassHighlight(shape, Color.White.copy(alpha = 0.55f))
+            .clickable(onClick = if (running) onStop else onStart),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        Icon(if (running) GlassIcons.Stop else GlassIcons.Scope, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
     }
 }
 
@@ -1301,28 +1178,7 @@ private fun metrics(r: ResolverResult, l: ResultLabels): String = buildList {
 
 @Composable
 private fun ScoreBadge(score: Int, selected: Boolean, e2e: Boolean?) {
-    if (Noir.active) {
-        val n = Noir.colors
-        val tone = when {
-            e2e == true -> n.accent
-            score >= 80 -> n.good
-            score >= 50 -> n.warn
-            else -> n.bad
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (selected) {
-                Icon(GlassIcons.CheckCircle, contentDescription = null, tint = tone, modifier = Modifier.size(20.dp))
-            }
-            Text(
-                score.toString(),
-                style = NoirType.mono(13.sp, FontWeight.SemiBold),
-                color = if (e2e == true) n.onAccent else n.ground,
-                modifier = Modifier.clip(NoirShapes.pill).background(tone).padding(horizontal = 10.dp, vertical = 3.dp),
-            )
-        }
-        return
-    }
-    val dark = if (Glass.active) Glass.colors.dark else MaterialTheme.colorScheme.surface.luminanceDark()
+    val dark = Glass.colors.dark
     val color = when {
         e2e == true -> IosColors.blue(dark)
         score >= 80 -> IosColors.green(dark)
@@ -1342,8 +1198,6 @@ private fun ScoreBadge(score: Int, selected: Boolean, e2e: Boolean?) {
         )
     }
 }
-
-private fun Color.luminanceDark(): Boolean = (0.299f * red + 0.587f * green + 0.114f * blue) < 0.5f
 
 @Composable
 private fun UseInConfigDialog(profiles: List<VpnProfile>, onDismiss: () -> Unit, onPick: (VpnProfile) -> Unit) {

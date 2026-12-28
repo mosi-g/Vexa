@@ -37,6 +37,14 @@ Connection and app security come first in Vexa, ahead of speed and convenience.
   آزادند. Account/sign-in sheets and password/backup/import-export dialogs
   are screenshot-protected by default (toggle in Settings → Privacy);
   normal screens are not.
+- **رمز پروکسی محلی — Local proxy password:** پروکسی محلی SOCKS/HTTP
+  به‌صورت پیش‌فرض رمز می‌خواهد؛ در حالت فقط پروکسی رمز در تنظیمات قابل
+  دیدن و بازسازی است و شنونده‌های پشتی موتورها (Tor، Geph، Lantern،
+  Psiphon، Aether) فقط روی loopback و با پورت موقت‌اند. The local
+  SOCKS/HTTP proxy requires a password by default; in proxy-only mode it
+  is viewable/regeneratable in Settings, and engine backend listeners
+  are loopback-only on ephemeral ports. Detail:
+  [docs/LOCAL_PROXY_AUTH.md](docs/LOCAL_PROXY_AUTH.md).
 - **هشدار یکپارچگی دستگاه — Device integrity warning:** روت یا دستکاری
   دستگاه به‌صورت غیرمسدودکننده هشدار داده می‌شود. Rooted or tampered
   devices get a non-blocking warning.

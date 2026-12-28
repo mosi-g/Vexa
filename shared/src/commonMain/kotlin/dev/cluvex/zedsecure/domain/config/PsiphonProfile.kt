@@ -179,6 +179,18 @@ object PsiphonConfigBuilder {
         return config.toString()
     }
 
+    /**
+     * The SOCKS port a built config asks the core to listen on
+     * (loopback; the core decides the bind address, this config
+     * surface has no bind-address or local-auth field). Callers
+     * seed their port holder from this instead of assuming a
+     * well-known port: the port is ephemeral per session.
+     */
+    fun socksPortOf(configJson: String): Int? = runCatching {
+        Json.parseToJsonElement(configJson).jsonObject["LocalSocksProxyPort"]
+            ?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+    }.getOrNull()?.takeIf { it in 1..65535 }
+
     fun withUpstreamProxy(configJson: String, socksPort: Int): String {
         val root = Json.parseToJsonElement(configJson).jsonObject
         val filtered = (root["LimitTunnelProtocols"] as? JsonArray)

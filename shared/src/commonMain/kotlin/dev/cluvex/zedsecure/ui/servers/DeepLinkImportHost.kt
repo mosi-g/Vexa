@@ -48,6 +48,21 @@ fun DeepLinkImportHost(repository: ConfigRepository, onImported: () -> Unit) {
         }.orEmpty()
     }
 
+    val insecureTls = remember(current) {
+        (request as? DeepLinkRequest.ConfigText)?.let {
+            dev.cluvex.zedsecure.domain.config.InsecureTls.found(it.text)
+        } == true
+    }
+    val cleartextSubscription = (request as? DeepLinkRequest.Subscription)
+        ?.url?.startsWith("http://", ignoreCase = true) == true
+
+    // Warnings in configs fetched from a deep-linked subscription
+    // (insecure TLS / raw risks) get their own confirmation before
+    // anything is committed; the http:// warning above is already
+    // part of this dialog, so it is passed as confirmed.
+    val importWarnings = rememberImportWarningConfirmer()
+    importWarnings.Dialog()
+
     AlertDialog(
         onDismissRequest = { DeepLinkBus.clear() },
         icon = { Icon(painterResource(Res.drawable.ic_add_link), null) },
@@ -84,6 +99,21 @@ fun DeepLinkImportHost(repository: ConfigRepository, onImported: () -> Unit) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (insecureTls) {
+                    Text(
+                        stringResource(Res.string.deeplink_insecure_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (cleartextSubscription) {
+                    Text(
+                        stringResource(Res.string.subscription_http_warning_title) + ": " +
+                            stringResource(Res.string.subscription_http_warning_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (leakRisks.isNotEmpty()) {
                     Text(
                         stringResource(Res.string.raw_leak_title),
@@ -111,8 +141,16 @@ fun DeepLinkImportHost(repository: ConfigRepository, onImported: () -> Unit) {
 
                 scope.launch(Dispatchers.Default) {
                     val outcome = when (request) {
-                        is DeepLinkRequest.Subscription -> repository.importSubscriptionUrl(request.url, request.name)
-                        is DeepLinkRequest.ConfigText -> repository.importPasted(request.text)
+                        is DeepLinkRequest.Subscription -> repository.importSubscriptionUrl(
+                            request.url,
+                            request.name,
+                            confirmWarnings = importWarnings::confirm,
+                            cleartextConfirmed = cleartextSubscription,
+                        )
+                        is DeepLinkRequest.ConfigText -> repository.importPasted(
+                            request.text,
+                            confirmWarnings = importWarnings::confirm,
+                        )
                     }
                     outcome
                         .onSuccess { r ->
@@ -127,6 +165,11 @@ fun DeepLinkImportHost(repository: ConfigRepository, onImported: () -> Unit) {
                             if (r.count > 0) launch(Dispatchers.Main) { onImported() }
                         }
                         .onFailure { e ->
+                            if (e is ConfigRepository.ImportWarningDeclinedException ||
+                                e is ConfigRepository.ImportWarningRequiredException
+                            ) {
+                                return@onFailure
+                            }
                             if (e is ConfigRepository.SubscriptionNotFetchedException && e.savedForLater) {
                                 platform.toast(getString(Res.string.subs_saved_unreachable, e.name))
                                 return@onFailure

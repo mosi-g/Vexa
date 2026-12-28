@@ -172,6 +172,22 @@ fun ManualConfigSheet(
     var bandwidthDown by remember { mutableStateOf(initial?.bandwidthDown ?: "") }
     var runOnSingBox by remember { mutableStateOf(initial?.runOnSingBox ?: false) }
 
+    // Saving a config that turns off certificate verification
+    // needs an explicit confirmation; cancelling saves nothing
+    // and leaves the form as it was. No setting disables this.
+    val importWarnings = rememberImportWarningConfirmer()
+    fun save(link: String) {
+        if (dev.cluvex.zedsecure.domain.config.InsecureTls.found(link)) {
+            importWarnings.prompt = ImportWarningPrompt(
+                dev.cluvex.zedsecure.domain.config.ImportWarningSet(insecureTls = true),
+                proceed = { onSave(link) },
+                cancel = {},
+            )
+        } else {
+            onSave(link)
+        }
+    }
+
     val proxyProtocol = protocol == Protocol.SOCKS || protocol == Protocol.HTTP
     val tlsCapable = protocol.supportsTransport || proxyProtocol
     val canSingBox = protocol.sharedWithSingBox && !(protocol == Protocol.MASQUE && warp)
@@ -263,6 +279,8 @@ fun ManualConfigSheet(
         }
     }
 
+    importWarnings.Dialog()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
 
@@ -307,7 +325,7 @@ fun ManualConfigSheet(
                     }
                 }
                 Button(
-                    onClick = { onSave(singBoxDraft.toLink()) },
+                    onClick = { save(singBoxDraft.toLink()) },
                     enabled = singBoxDraft.valid(),
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -609,7 +627,7 @@ fun ManualConfigSheet(
             Button(
                 onClick = {
                     val config = buildConfig()
-                    onSave(ShareLink.build(config))
+                    save(ShareLink.build(config))
                 },
                 enabled = problems.isEmpty() && address.isNotBlank() && when (protocol) {
                     Protocol.SOCKS, Protocol.HTTP -> true

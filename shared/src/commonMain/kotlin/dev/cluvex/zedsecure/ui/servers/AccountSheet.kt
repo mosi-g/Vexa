@@ -29,9 +29,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Shared scaffold for the account sheets (Geph / Amnezia),
- * mirroring WhiteDnsSheet: Noir gets its own sheet
- * chrome, every other theme the plain modal sheet. Content is the
- * same column either way; [title] is only drawn by the scaffold.
+ * mirroring WhiteDnsSheet: the Glass modal sheet. [title] is
+ * drawn by the scaffold.
  */
 @Composable
 internal fun AccountSheet(
@@ -39,25 +38,6 @@ internal fun AccountSheet(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirSheet(
-            onDismiss = onDismiss,
-            title = stringResource(title),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                dev.cluvex.zedsecure.ui.platform.SecureWindow()
-                content()
-            }
-        }
-        return
-    }
-    val glass = dev.cluvex.zedsecure.ui.glass.Glass.active
     val gc = dev.cluvex.zedsecure.ui.glass.Glass.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -66,8 +46,8 @@ internal fun AccountSheet(
             setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
         shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp),
-        containerColor = if (glass) gc.sheet else MaterialTheme.colorScheme.surfaceContainerLow,
-        scrimColor = if (glass) gc.dim else MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f),
+        containerColor = gc.sheet,
+        scrimColor = gc.dim,
         // No border/rim modifier here: ModalBottomSheet's modifier
         // spans the whole window (scrim included), so a rim border
         // draws a stray line across the screen instead of around
@@ -79,16 +59,7 @@ internal fun AccountSheet(
                     .size(width = 36.dp, height = 5.dp)
                     .clip(dev.cluvex.zedsecure.ui.glass.GlassShapes.capsule)
                     .background(
-                        if (glass) {
-                            Brush.horizontalGradient(listOf(gc.neonTeal, gc.neonViolet))
-                        } else {
-                            Brush.horizontalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                ),
-                            )
-                        },
+                        Brush.horizontalGradient(listOf(gc.neonTeal, gc.neonViolet)),
                     ),
             )
         },
@@ -106,7 +77,7 @@ internal fun AccountSheet(
                 stringResource(title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = if (glass) gc.label else MaterialTheme.colorScheme.onSurface,
+                color = gc.label,
             )
             content()
         }

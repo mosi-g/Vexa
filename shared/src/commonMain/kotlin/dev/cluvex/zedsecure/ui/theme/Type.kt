@@ -1,6 +1,5 @@
 package dev.cluvex.zedsecure.ui.theme
 
-import dev.cluvex.zedsecure.domain.model.AppDesign
 import dev.cluvex.zedsecure.domain.model.UiFont
 
 import androidx.compose.material3.Typography
@@ -196,37 +195,6 @@ fun nunitoFamily() = FontFamily(
 )
 
 @Composable
-fun archivoFamily() = FontFamily(
-    Font(Res.font.archivo_regular, FontWeight.Normal),
-    Font(Res.font.archivo_medium, FontWeight.Medium),
-    Font(Res.font.archivo_semibold, FontWeight.SemiBold),
-    Font(Res.font.archivo_bold, FontWeight.Bold),
-    Font(Res.font.archivo_extrabold, FontWeight.ExtraBold),
-)
-
-@Composable
-fun archivoExpandedFamily() = FontFamily(
-    Font(Res.font.archivo_expanded_bold, FontWeight.Bold),
-    Font(Res.font.archivo_expanded_extrabold, FontWeight.ExtraBold),
-)
-
-@Composable
-fun geistMonoFamily() = FontFamily(
-    Font(Res.font.geistmono_regular, FontWeight.Normal),
-    Font(Res.font.geistmono_medium, FontWeight.Medium),
-    Font(Res.font.geistmono_semibold, FontWeight.SemiBold),
-)
-
-@Composable
-private fun noirTypography(language: String, font: dev.cluvex.zedsecure.domain.model.NoirFont): Typography = when {
-    language == "fa" -> persianTypography(vazirmatnFamily())
-    font == dev.cluvex.zedsecure.domain.model.NoirFont.System -> latinTypography(FontFamily.Default, FontFamily.Default)
-    language == "ru" -> latinTypography()
-    font == dev.cluvex.zedsecure.domain.model.NoirFont.Expanded -> latinTypography(archivoExpandedFamily(), archivoFamily())
-    else -> archivoFamily().let { latinTypography(it, it) }
-}
-
-@Composable
 fun fontFamilyOf(font: UiFont): FontFamily? = when (font) {
     UiFont.Auto -> null
     UiFont.GoogleSans -> googleSansFamily()
@@ -240,19 +208,10 @@ fun fontFamilyOf(font: UiFont): FontFamily? = when (font) {
 @Composable
 fun typographyFor(
     language: String,
-    design: AppDesign = AppDesign.Old,
     font: UiFont = UiFont.Auto,
-    noirFont: dev.cluvex.zedsecure.domain.model.NoirFont = dev.cluvex.zedsecure.domain.model.NoirFont.Archivo,
 ): Typography {
-    if (design == AppDesign.Noir) return noirTypography(language, noirFont)
     fontFamilyOf(font)?.let { family ->
         return if (language == "fa") persianTypography(family) else latinTypography(family, family)
     }
-    return when {
-        design == AppDesign.Glass && language == "fa" -> persianTypography(vazirmatnFamily())
-        design == AppDesign.Glass -> latinTypography()
-        language == "fa" -> persianTypography()
-        (design == AppDesign.Pixel || design == AppDesign.Bento) && language != "ru" -> googleSansFamily().let { latinTypography(it, it) }
-        else -> latinTypography()
-    }
+    return if (language == "fa") persianTypography(vazirmatnFamily()) else latinTypography()
 }

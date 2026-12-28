@@ -434,10 +434,7 @@ object GlassType {
     )
 }
 
+/** Glass cell surface; [default] kept for call-site compatibility. */
 @Composable
 @ReadOnlyComposable
-fun glassSurface(default: Color): Color = when {
-    Glass.active -> Glass.colors.cell
-    dev.cluvex.zedsecure.ui.noir.Noir.active -> dev.cluvex.zedsecure.ui.noir.Noir.colors.raised
-    else -> default
-}
+fun glassSurface(default: Color): Color = Glass.colors.cell

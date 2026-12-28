@@ -74,9 +74,9 @@ class AppContainer(context: Context) {
             } else {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     val controller = dev.cluvex.zedsecure.core.AetherController(appContext)
-                    val port = dev.cluvex.zedsecure.core.LocalPortPicker.pick(
-                        dev.cluvex.zedsecure.domain.config.LocalPorts.AETHER,
-                    )
+                    // Ephemeral, like the tunnel path: this
+                    // temporary carrier is a working proxy.
+                    val port = dev.cluvex.zedsecure.core.LocalPortPicker.pickRandom()
                     val configDir = java.io.File(appContext.cacheDir, "aether-ping").apply { mkdirs() }
                     val configPath = java.io.File(configDir, "aether-$port.toml").absolutePath
                     // Reuse the main connection's saved Aether state

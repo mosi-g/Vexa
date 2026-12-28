@@ -47,7 +47,7 @@ import dev.cluvex.zedsecure.domain.model.GlassTint
 import dev.cluvex.zedsecure.domain.model.GlassWallpaper
 import dev.cluvex.zedsecure.domain.model.ThemeMode
 import dev.cluvex.zedsecure.shared.resources.Res
-import dev.cluvex.zedsecure.shared.resources.bento_detect_location_title
+import dev.cluvex.zedsecure.shared.resources.glass_detect_location_title
 import dev.cluvex.zedsecure.shared.resources.glass_accent
 import dev.cluvex.zedsecure.shared.resources.glass_appearance
 import dev.cluvex.zedsecure.shared.resources.glass_automatic
@@ -97,7 +97,7 @@ fun glassWallpaperName(kind: GlassWallpaper): StringResource = when (kind) {
     GlassWallpaper.Plain -> Res.string.glass_bg_plain
 }
 
-private fun tintName(tint: GlassTint): StringResource = when (tint) {
+internal fun tintName(tint: GlassTint): StringResource = when (tint) {
     GlassTint.Blue -> Res.string.glass_tint_blue
     GlassTint.Indigo -> Res.string.glass_tint_indigo
     GlassTint.Purple -> Res.string.glass_tint_purple
@@ -271,7 +271,7 @@ fun GlassLookSection(settings: AppSettings, onUpdate: ((AppSettings) -> AppSetti
     Spacer(Modifier.height(24.dp))
     GlassGroup {
         GlassSwitchRow(
-            title = stringResource(Res.string.bento_detect_location_title),
+            title = stringResource(Res.string.glass_detect_location_title),
             checked = settings.detectServerLocation,
             onCheckedChange = { v -> onUpdate { it.copy(detectServerLocation = v) } },
         )

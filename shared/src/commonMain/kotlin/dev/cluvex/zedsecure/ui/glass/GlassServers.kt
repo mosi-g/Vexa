@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.sp
 import dev.cluvex.zedsecure.platform.fmt
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.account_check
-import dev.cluvex.zedsecure.shared.resources.bento_sub_meta
+import dev.cluvex.zedsecure.shared.resources.glass_sub_meta
 import dev.cluvex.zedsecure.shared.resources.config_active
 import dev.cluvex.zedsecure.shared.resources.subs_days_left
 import dev.cluvex.zedsecure.shared.resources.subs_expired
@@ -63,7 +63,6 @@ import dev.cluvex.zedsecure.shared.resources.subs_usage_unlimited
 import dev.cluvex.zedsecure.shared.resources.subs_website
 import dev.cluvex.zedsecure.shared.resources.glass_timeout
 import dev.cluvex.zedsecure.shared.resources.servers_actions
-import dev.cluvex.zedsecure.ui.bento.BentoFlag
 import dev.cluvex.zedsecure.ui.format.ltrIsolate
 import org.jetbrains.compose.resources.stringResource
 
@@ -165,7 +164,7 @@ fun GlassServerRow(
             )
         }
         if (country != null) {
-            BentoFlag(country, size = 30.dp, corner = 15.dp, container = c.fill2, content = c.label)
+            GlassFlag(country, size = 30.dp, corner = 15.dp, container = c.fill2, content = c.label)
         }
         Column(Modifier.weight(1f)) {
             Text(name, style = GlassType.body(), color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -331,7 +330,7 @@ fun GlassProviderCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    stringResource(Res.string.bento_sub_meta, serverCount) + (updatedAgo?.let { " · $it" } ?: ""),
+                    stringResource(Res.string.glass_sub_meta, serverCount) + (updatedAgo?.let { " · $it" } ?: ""),
                     style = GlassType.footnote(),
                     color = c.label2,
                     maxLines = 1,

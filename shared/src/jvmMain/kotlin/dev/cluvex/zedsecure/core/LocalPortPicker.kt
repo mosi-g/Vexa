@@ -26,6 +26,25 @@ object LocalPortPicker {
         }
     }
 
+    /**
+     * A kernel-assigned ephemeral loopback port, for engine
+     * backend listeners that no user ever configures (Tor,
+     * Geph, Lantern, Psiphon, Aether sit behind the
+     * authenticated Xray front). Their config surfaces take no
+     * SOCKS password, so a predictable well-known port would
+     * let any app dial the backend directly and bypass the
+     * front's password by guessing one number; an ephemeral
+     * port at least forces a scan. This is defence in depth,
+     * not authentication: a determined app can still find and
+     * use a loopback listener. See docs/LOCAL_PROXY_AUTH.md.
+     */
+    fun pickRandom(taken: Set<Int> = emptySet()): Int {
+        while (true) {
+            val port = ServerSocket(0, 1, loopback).use { it.localPort }
+            if (port !in taken && port > 1024) return port
+        }
+    }
+
     fun pickPair(preferred: Int, taken: Set<Int> = emptySet(), span: Int = 200): Int {
         var port = preferred
         while (port < minOf(preferred + span, 65_535)) {

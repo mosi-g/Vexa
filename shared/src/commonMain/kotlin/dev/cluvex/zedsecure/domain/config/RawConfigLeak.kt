@@ -39,6 +39,15 @@ object RawConfigLeak {
 
         /** Domain rules exist but sniffing is off, so they may miss. */
         SniffingOff,
+
+        /**
+         * A SOCKS/HTTP/mixed inbound other apps or devices can use
+         * without a password of the user's own: unauthenticated, or
+         * bound beyond loopback (the app closes the bind to
+         * loopback at runtime, but an unauthenticated loopback
+         * proxy is still open to every other app on the device).
+         */
+        OpenInbound,
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -64,6 +73,9 @@ object RawConfigLeak {
             }
             if (CustomConfig.looksLikeCustomJson(body)) {
                 return analyzeXray(body)
+            }
+            if (ClashYaml.looksLike(body)) {
+                return if (clashOpenInbound(body)) listOf(Risk.OpenInbound) else emptyList()
             }
         }
         return emptyList()
@@ -93,8 +105,9 @@ object RawConfigLeak {
 
     private fun xrayRisks(root: JsonObject): List<Risk> {
         val risks = mutableSetOf<Risk>()
+        if (root.objects("inbounds").any(::xrayOpenInbound)) risks += Risk.OpenInbound
         val outbounds = root.objects("outbounds")
-        if (outbounds.isEmpty()) return emptyList()
+        if (outbounds.isEmpty()) return risks.toList()
         fun protocol(ob: JsonObject) = ob.str("protocol")?.lowercase()
         val directTags = outbounds
             .filter { protocol(it) in setOf("freedom", "direct") }
@@ -160,6 +173,7 @@ object RawConfigLeak {
 
     private fun singBoxRisks(root: JsonObject): List<Risk> {
         val risks = mutableSetOf<Risk>()
+        if (root.objects("inbounds").any(::singBoxOpenInbound)) risks += Risk.OpenInbound
         val outbounds = root.objects("outbounds")
         fun type(ob: JsonObject) = ob.str("type")?.lowercase()
         val directTags = outbounds
@@ -272,6 +286,83 @@ object RawConfigLeak {
         return root.objects("inbounds").any { inbound ->
             (inbound["sniff"] as? JsonPrimitive)?.booleanOrNull == true
         }
+    }
+
+    // ── open local proxy inbounds ──────────────────────────────────
+
+    private val PROXY_INBOUNDS = setOf("socks", "http", "mixed")
+
+    private fun isSocketPath(listen: String): Boolean =
+        listen.startsWith("/") || listen.startsWith("@")
+
+    /** Missing/blank listen binds every interface in both cores. */
+    private fun beyondLoopback(listen: String?): Boolean = when {
+        listen.isNullOrBlank() -> true
+        isSocketPath(listen.trim()) -> false
+        else -> !ImportedListeners.isLoopback(listen)
+    }
+
+    private fun xrayOpenInbound(inbound: JsonObject): Boolean {
+        val protocol = inbound.str("protocol")?.lowercase() ?: return false
+        if (protocol !in PROXY_INBOUNDS) return false
+        val listen = inbound.str("listen")
+        if (listen != null && isSocketPath(listen.trim())) return false
+        val beyond = beyondLoopback(listen)
+        // Loopback inbounds the app itself re-secures with generated
+        // credentials at runtime (LocalProxyAuth): the bridged
+        // socks-in, and any loopback HTTP inbound.
+        if (!beyond && (protocol == "http" || inbound.str("tag") == "socks-in")) return false
+        val settings = inbound["settings"] as? JsonObject
+        val accounts = settings.objects("accounts")
+        val hasPassword = accounts.any { !it.str("pass").isNullOrBlank() }
+        val authenticated = hasPassword &&
+            (protocol == "http" || settings?.str("auth")?.lowercase() == "password")
+        return beyond || !authenticated
+    }
+
+    private fun singBoxOpenInbound(inbound: JsonObject): Boolean {
+        val type = inbound.str("type")?.lowercase() ?: return false
+        if (type !in PROXY_INBOUNDS) return false
+        val listen = inbound.str("listen")
+        if (listen != null && isSocketPath(listen.trim())) return false
+        val beyond = beyondLoopback(listen)
+        // The app's own local inbound gets generated credentials.
+        if (!beyond && inbound.str("tag") == SingBoxConfigs.LOCAL_TAG) return false
+        val authenticated = inbound.objects("users")
+            .any { !it.str("password").isNullOrBlank() }
+        return beyond || !authenticated
+    }
+
+    /** Clash: a proxy port shared on the LAN with no authentication. */
+    private fun clashOpenInbound(text: String): Boolean {
+        var proxyPort = false
+        var allowLan = false
+        var authenticated = false
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            when {
+                line.startsWith("mixed-port:") || line.startsWith("socks-port:") ||
+                    line.startsWith("port:") ->
+                    if (line.substringAfter(':').trim().toIntOrNull()?.let { it > 0 } == true) {
+                        proxyPort = true
+                    }
+                line.startsWith("allow-lan:") ->
+                    allowLan = line.substringAfter(':').trim().lowercase() in setOf("true", "yes")
+                line.startsWith("authentication:") ->
+                    authenticated = line.substringAfter(':').trim()
+                        .let { it.isNotEmpty() && it != "[]" }
+            }
+        }
+        if (!authenticated) {
+            val lines = text.lineSequence().map { it.trim() }.toList()
+            val at = lines.indexOfFirst { it.startsWith("authentication:") }
+            if (at >= 0) {
+                authenticated = lines.drop(at + 1)
+                    .takeWhile { it.startsWith("- ") || it.isEmpty() }
+                    .any { it.startsWith("- ") && it.length > 2 }
+            }
+        }
+        return proxyPort && allowLan && !authenticated
     }
 
     // ── shared ──────────────────────────────────────────────────────

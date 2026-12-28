@@ -337,34 +337,17 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.Dark -> true
             }
             val langTag = settings.language.tag ?: resources.configuration.locales[0].language
-            val glassBars = settings.appDesign == dev.cluvex.zedsecure.domain.model.AppDesign.Glass
-            val noirBars = settings.appDesign == dev.cluvex.zedsecure.domain.model.AppDesign.Noir || glassBars
             val systemDark = isSystemInDarkTheme()
-            var noirBarsApplied by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-            androidx.compose.runtime.LaunchedEffect(noirBars, glassBars, systemDark, dark) {
-                if (noirBars || noirBarsApplied) {
-                    val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-                    // Noir follows the explicit Light/Dark choice, not just the system.
-                    // Glass (Vexa Liquid Glass) is always dark neon, so its bars
-                    // always take light icons.
-                    val lightBars = if (glassBars) false else if (noirBars) !dark else !systemDark
-                    bars.isAppearanceLightStatusBars = lightBars
-                    bars.isAppearanceLightNavigationBars = lightBars
-                    noirBarsApplied = noirBars
-                }
+            androidx.compose.runtime.LaunchedEffect(systemDark, dark) {
+                val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                // Glass (Vexa Liquid Glass) is always dark neon, so its bars
+                // always take light icons.
+                bars.isAppearanceLightStatusBars = false
+                bars.isAppearanceLightNavigationBars = false
             }
             ZedSecureTheme(
                 darkTheme = dark,
-                dynamicColor = settings.dynamicColor,
-                accentColor = settings.accentColor,
-                amoledBlack = settings.amoledBlack,
-                colorStyle = settings.colorStyle,
-                colorContrast = settings.colorContrast,
-                design = settings.appDesign,
-                bento = settings.bento,
                 glass = settings.glass,
-                noir = settings.noir,
-                reduceMotion = settings.reduceMotion,
                 animateColors = !settings.reduceMotion,
                 languageTag = langTag,
                 fontScale = settings.uiFontScale.scale,
@@ -375,29 +358,6 @@ class MainActivity : ComponentActivity() {
                     LocalPlatform provides androidPlatform,
                     dev.cluvex.zedsecure.ui.theme.LocalMotionBudget provides rememberMotionBudget(),
                 ) {
-                    val aiBridge = androidx.compose.runtime.remember {
-                        dev.cluvex.zedsecure.ai.AndroidAiBridge.create(
-                            repository = configRepository,
-                            settings = repo,
-                            toggleConnection = ::toggleConnection,
-                            mtuHint = {
-                                val active = configRepository.activeProfile()
-                                val parsed = active?.linkServer
-                                val host = parsed?.address?.takeIf { it.isNotBlank() }
-                                    ?: active?.address.orEmpty()
-                                if (host.isBlank()) {
-                                    null
-                                } else {
-                                    dev.cluvex.zedsecure.data.net.MtuServerHint(
-                                        host = host,
-                                        overhead = parsed
-                                            ?.let { dev.cluvex.zedsecure.data.net.MtuOverheads.ofServer(it) }
-                                            ?: dev.cluvex.zedsecure.data.net.MtuOverheads.worstCase(),
-                                    )
-                                }
-                            },
-                        )
-                    }
                     MainScaffold(
                         settings = settings,
                         configRepository = configRepository,
@@ -408,7 +368,6 @@ class MainActivity : ComponentActivity() {
                             repo.update { it.copy(language = lang) }
                             recreate()
                         },
-                        aiBridge = aiBridge,
                         appVersion = dev.cluvex.zedsecure.BuildConfig.VERSION_NAME,
                     )
 

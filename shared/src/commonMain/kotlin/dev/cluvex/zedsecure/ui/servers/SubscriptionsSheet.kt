@@ -72,18 +72,6 @@ fun SubscriptionsSheet(
     repository: ConfigRepository,
     onDismiss: () -> Unit,
 ) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirSheet(onDismiss = onDismiss, title = stringResource(Res.string.subs_title)) {
-            dev.cluvex.zedsecure.ui.platform.SecureWindow()
-            SubscriptionsPanel(
-                repository = repository,
-                onImported = onDismiss,
-                showTitle = false,
-                modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
-            )
-        }
-        return
-    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
 
@@ -112,7 +100,6 @@ fun SubscriptionsPanel(
 ) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
-    val noir = dev.cluvex.zedsecure.ui.noir.Noir.active
     val subs by repository.subscriptions.collectAsStateWithLifecycle()
     val allProfiles by repository.profiles.collectAsStateWithLifecycle()
     val aetherProfiles = allProfiles.filter { it.isAether }
@@ -129,6 +116,9 @@ fun SubscriptionsPanel(
     var lanternTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var gephTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var firefoxTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    // http:// downloads and fetched-config warnings need explicit
+    // confirmation; cancelling saves/downloads nothing.
+    val importWarnings = rememberImportWarningConfirmer()
     val listState = rememberLazyListState()
     var order by remember { mutableStateOf(subs) }
     LaunchedEffect(subs) { order = subs }
@@ -155,22 +145,47 @@ fun SubscriptionsPanel(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        val add = add@{
-            if (url.isBlank()) return@add
-            val sub = repository.addSubscription(name, url, userAgent)
+        val addConfirmed = addConfirmed@{
+            if (url.isBlank()) return@addConfirmed
+            val sub = repository.addSubscription(
+                name,
+                url,
+                userAgent,
+                cleartextConfirmed = dev.cluvex.zedsecure.domain.config.ImportWarnings
+                    .isCleartextHttp(url),
+            )
             name = ""; url = ""; userAgent = ""
             busyId = sub.id
             scope.launch {
-                repository.updateSubscription(sub.id)
+                repository.updateSubscription(sub.id, importWarnings::confirm)
                     .onSuccess {
                         platform.toast(getString(Res.string.servers_imported, it))
 
                         onImported()
                     }
                     .onFailure {
-                        platform.toast(getString(Res.string.subs_failed))
+                        if (it is ConfigRepository.ImportWarningDeclinedException) {
+                            // Cancelled at a warning: save nothing.
+                            repository.removeSubscription(sub.id)
+                        } else {
+                            platform.toast(getString(Res.string.subs_failed))
+                        }
                     }
                 busyId = null
+            }
+        }
+        val add = add@{
+            if (url.isBlank()) return@add
+            val warnings = dev.cluvex.zedsecure.domain.config.ImportWarnings
+                .forSubscriptionUrl(url)
+            if (warnings.isEmpty) {
+                addConfirmed()
+            } else {
+                importWarnings.prompt = ImportWarningPrompt(
+                    warnings,
+                    proceed = { addConfirmed() },
+                    cancel = {},
+                )
             }
         }
         OutlinedTextField(
@@ -191,16 +206,7 @@ fun SubscriptionsPanel(
             )
         }
         UserAgentPicker(userAgent) { userAgent = it }
-        if (noir) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = stringResource(Res.string.subs_add_and_fetch),
-                onClick = { add() },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
-                enabled = url.isNotBlank(),
-                height = 50.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else Button(
+        Button(
             onClick = { add() },
             enabled = url.isNotBlank(),
             shape = RoundedCornerShape(16.dp),
@@ -222,18 +228,7 @@ fun SubscriptionsPanel(
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
-            if (noir) {
-                dev.cluvex.zedsecure.ui.noir.NoirButton(
-                    text = stringResource(Res.string.action_add),
-                    onClick = {
-                        repository.addGroup(groupName)
-                        groupName = ""
-                    },
-                    kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Secondary,
-                    enabled = groupName.isNotBlank(),
-                    height = 50.dp,
-                )
-            } else Button(
+            Button(
                 onClick = {
                     repository.addGroup(groupName)
                     groupName = ""
@@ -254,15 +249,11 @@ fun SubscriptionsPanel(
                 items(order, key = { it.id }) { sub ->
                     ReorderableItem(reorderState, key = sub.id) { dragging ->
                         Surface(
-                            shape = if (noir) dev.cluvex.zedsecure.ui.noir.NoirShapes.row() else RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHighest
                             else MaterialTheme.colorScheme.surfaceContainerHigh,
                             shadowElevation = if (dragging) 6.dp else 0.dp,
-                            border = if (noir) {
-                                androidx.compose.foundation.BorderStroke(1.dp, dev.cluvex.zedsecure.ui.noir.Noir.colors.line)
-                            } else {
-                                null
-                            },
+                            border = null,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                           Column {
@@ -315,19 +306,13 @@ fun SubscriptionsPanel(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (noir) {
-                                    dev.cluvex.zedsecure.ui.noir.NoirSwitch(
-                                        checked = sub.enabled,
-                                        onCheckedChange = { repository.setSubscriptionEnabled(sub.id, it) },
-                                    )
-                                } else Switch(
+                                Switch(
                                     checked = sub.enabled,
                                     onCheckedChange = { repository.setSubscriptionEnabled(sub.id, it) },
                                 )
                                 if (busyId == sub.id) {
                                     Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                                        if (noir) dev.cluvex.zedsecure.ui.noir.NoirSpinner(size = 20.dp)
-                                        else CircularProgressIndicator(Modifier.size(20.dp))
+                                        CircularProgressIndicator(Modifier.size(20.dp))
                                     }
                                 } else {
                                     // Refresh means re-fetch servers for
@@ -339,14 +324,16 @@ fun SubscriptionsPanel(
                                         onClick = {
                                             busyId = sub.id
                                             scope.launch {
-                                                repository.updateSubscription(sub.id)
+                                                repository.updateSubscription(sub.id, importWarnings::confirm)
                                                     .onSuccess {
                                                         platform.toast(
                                                             getString(Res.string.servers_imported, it),
                                                         )
                                                     }
                                                     .onFailure {
-                                                        platform.toast(getString(Res.string.subs_failed))
+                                                        if (it !is ConfigRepository.ImportWarningDeclinedException) {
+                                                            platform.toast(getString(Res.string.subs_failed))
+                                                        }
                                                     }
                                                 busyId = null
                                             }
@@ -435,6 +422,8 @@ fun SubscriptionsPanel(
             }
         }
     }
+
+    importWarnings.Dialog()
 
     windscribeTarget?.let { target ->
         WindscribeSheet(
@@ -567,15 +556,37 @@ fun SubscriptionsPanel(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val changed = preset != target.preset
-                    repository.editSubscription(target.id, newName, newUa, newUrl, preset)
-                    renameTarget = null
-                    if (changed) {
-                        busyId = target.id
-                        scope.launch {
-                            repository.updateSubscription(target.id)
-                            busyId = null
+                    val saveEdit = { cleartextConfirmed: Boolean ->
+                        val changed = preset != target.preset
+                        repository.editSubscription(
+                            target.id, newName, newUa, newUrl, preset,
+                            cleartextConfirmed = cleartextConfirmed,
+                        )
+                        renameTarget = null
+                        if (changed) {
+                            busyId = target.id
+                            scope.launch {
+                                repository.updateSubscription(target.id, importWarnings::confirm)
+                                busyId = null
+                            }
                         }
+                    }
+                    // Saving an http:// URL (new, or never confirmed)
+                    // is confirmed first, so auto-update never
+                    // fetches it silently; cancelling saves nothing.
+                    val needsCleartextConfirm =
+                        dev.cluvex.zedsecure.domain.config.ImportWarnings.isCleartextHttp(newUrl) &&
+                            (newUrl.trim() != target.url || !target.cleartextConfirmed)
+                    if (needsCleartextConfirm) {
+                        importWarnings.prompt = ImportWarningPrompt(
+                            dev.cluvex.zedsecure.domain.config.ImportWarningSet(
+                                cleartextSubscription = true,
+                            ),
+                            proceed = { saveEdit(true) },
+                            cancel = {},
+                        )
+                    } else {
+                        saveEdit(target.cleartextConfirmed)
                     }
                 }) { Text(stringResource(Res.string.action_save)) }
             },

@@ -3,6 +3,8 @@ package dev.cluvex.zedsecure.data.config
 import dev.cluvex.zedsecure.domain.config.Subscription
 import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.domain.model.AppSettings
+import dev.cluvex.zedsecure.domain.model.openedProxySecrets
+import dev.cluvex.zedsecure.domain.model.portableProxySecrets
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -58,7 +60,7 @@ object AppBackup {
         // written in the portable legacy form; otherwise they could
         // never be opened after a restore on another device or a
         // reinstall. read() binds them to the restoring device.
-        val portableSettings = settings.copy(ai = settings.ai.portableSecrets())
+        val portableSettings = settings.copy(ai = settings.ai.portableSecrets()).portableProxySecrets()
         val portableProfiles = profiles.map { it.portableSecrets() }
         append("{\"").append(MARK).append("\":").append(VERSION)
         append(",\"settings\":").append(settingsJson.encodeToString(AppSettings.serializer(), portableSettings))
@@ -89,7 +91,7 @@ object AppBackup {
 
     private fun settingsOf(element: JsonElement?): AppSettings? = element?.let {
         runCatching { settingsJson.decodeFromJsonElement(AppSettings.serializer(), it) }.getOrNull()
-            ?.let { settings -> settings.copy(ai = settings.ai.migratedSecrets()) }
+            ?.let { settings -> settings.copy(ai = settings.ai.migratedSecrets()).openedProxySecrets() }
     }
 
     private fun <T> itemsOf(element: JsonElement?, serializer: KSerializer<T>): List<T> =

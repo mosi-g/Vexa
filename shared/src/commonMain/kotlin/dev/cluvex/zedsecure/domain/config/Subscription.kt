@@ -43,6 +43,16 @@ data class Subscription(
     // "IKEv2"; "" = legacy single sub (adopted as the WireGuard
     // bucket on next install).
     val windscribeProtocol: String = "",
+
+    // Import warnings the user explicitly confirmed for THIS
+    // subscription (its current URL). All default false, so a
+    // subscription saved before these existed — or restored from a
+    // backup — fails closed on unattended auto-update until the
+    // user confirms once in a manual refresh. Changing the URL
+    // resets them (see ConfigRepository.editSubscription).
+    val cleartextConfirmed: Boolean = false,
+    val insecureTlsConfirmed: Boolean = false,
+    val rawLeakConfirmed: Boolean = false,
 ) {
     val used: Long? get() = if (upload == null && download == null) null else (upload ?: 0L) + (download ?: 0L)
     val isWindscribe: Boolean get() = kind == KIND_WINDSCRIBE

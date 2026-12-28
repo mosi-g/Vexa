@@ -2,13 +2,11 @@ package dev.cluvex.zedsecure.data.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.cluvex.zedsecure.crypto.AtRestSecret
 import dev.cluvex.zedsecure.domain.model.AppLanguage
-import dev.cluvex.zedsecure.domain.ai.AiSettings
 import dev.cluvex.zedsecure.domain.model.AppDesign
 import dev.cluvex.zedsecure.domain.model.AppSettings
-import dev.cluvex.zedsecure.domain.model.BentoPrefs
 import dev.cluvex.zedsecure.domain.model.GlassPrefs
-import dev.cluvex.zedsecure.domain.model.NoirPrefs
 import dev.cluvex.zedsecure.domain.model.DomainStrategy
 import dev.cluvex.zedsecure.domain.model.FragmentPackets
 import dev.cluvex.zedsecure.domain.model.GeoFilesSource
@@ -37,6 +35,8 @@ class SettingsRepository(context: Context) {
 
     private fun read(): AppSettings {
         val d = AppSettings()
+        // AI assistant removed: drop its stored settings and API keys.
+        if (prefs.contains("ai_settings")) prefs.edit().remove("ai_settings").apply()
         if (!prefs.getBoolean(KEY_ROUTING_DEFAULTS_MIGRATED, false)) {
             val edit = prefs.edit()
             if (prefs.getString("direct_dns", null) == LEGACY_DIRECT_DNS) edit.putString("direct_dns", d.directDns)
@@ -62,11 +62,21 @@ class SettingsRepository(context: Context) {
         if (!prefs.getBoolean(KEY_HEV_DEFAULT, false)) {
             prefs.edit().putBoolean("use_zeptun", false).putBoolean(KEY_HEV_DEFAULT, true).apply()
         }
-        if (!prefs.getBoolean(KEY_BENTO_INTRO, false)) {
-            val edit = prefs.edit()
-            val stored = prefs.getString("app_design", null)
-            edit.putString("app_design", AppDesign.Glass.name) // Vexa ships Liquid Glass only
-            edit.putBoolean(KEY_BENTO_INTRO, true).apply()
+        // Liquid Glass is the only design. The stored app_design
+        // value is never parsed (any legacy value -- Bento / Pixel /
+        // Old / Noir / garbage -- loads as Glass below), and the
+        // removed designs' keys are dropped so they cannot come
+        // back on a downgrade/restore. Idempotent: once the keys
+        // are gone this is four contains() checks per read.
+        if (prefs.contains("app_design") || prefs.contains("bento_prefs") ||
+            prefs.contains("noir_prefs") || prefs.contains(KEY_LEGACY_DESIGN_INTRO)
+        ) {
+            prefs.edit()
+                .remove("app_design")
+                .remove("bento_prefs")
+                .remove("noir_prefs")
+                .remove(KEY_LEGACY_DESIGN_INTRO)
+                .apply()
         }
         return AppSettings(
 
@@ -147,7 +157,7 @@ class SettingsRepository(context: Context) {
             socksPort = prefs.getInt("socks_port", d.socksPort),
             localProxyPort = prefs.getInt("local_proxy_port", d.localProxyPort),
             socksUsername = prefs.str("socks_username", d.socksUsername),
-            socksPassword = prefs.str("socks_password", d.socksPassword),
+            socksPassword = readSealedSecret("socks_password"),
             lanShareAuth = prefs.getBoolean("lan_share_auth", d.lanShareAuth),
             socksEnableUdp = prefs.getBoolean("socks_udp", d.socksEnableUdp),
             remoteDns = prefs.str("remote_dns", d.remoteDns),
@@ -275,46 +285,53 @@ class SettingsRepository(context: Context) {
             killSwitch = prefs.getBoolean("kill_switch", d.killSwitch),
             blockScreenshots = prefs.getBoolean("block_screenshots", d.blockScreenshots),
 
-            bento = prefs.getString("bento_prefs", null)
-                ?.let { runCatching { aiJson.decodeFromString(BentoPrefs.serializer(), it) }.getOrNull() }
-                ?: d.bento,
             glass = prefs.getString("glass_prefs", null)
-                ?.let { runCatching { aiJson.decodeFromString(GlassPrefs.serializer(), it) }.getOrNull() }
+                ?.let { runCatching { prefsJson.decodeFromString(GlassPrefs.serializer(), it) }.getOrNull() }
                 ?: d.glass,
-            noir = prefs.getString("noir_prefs", null)
-                ?.let { runCatching { aiJson.decodeFromString(NoirPrefs.serializer(), it) }.getOrNull() }
-                ?: d.noir,
             detectServerLocation = prefs.getBoolean("detect_server_location", d.detectServerLocation),
             autoGeolocation = prefs.getBoolean("auto_geolocation", d.autoGeolocation),
             localProxyAuth = prefs.getBoolean("local_proxy_auth", d.localProxyAuth),
+            localProxyUsername = prefs.str("local_proxy_username", d.localProxyUsername),
+            localProxyPassword = readSealedSecret("local_proxy_password"),
             reconnectOnNetworkChange = prefs.getBoolean("reconnect_on_network_change", d.reconnectOnNetworkChange),
 
-            ai = readAiSettings(d.ai),
         )
     }
 
+
     /**
-     * Stored AI settings, with legacy-sealed API keys rewritten in
-     * device-bound form on first read (see AtRestSecret). The
-     * rewrite is persisted immediately; if it cannot happen the
-     * stored value is left untouched and retried next launch.
+     * A proxy password from preferences, opened from its sealed
+     * at-rest form ([AtRestSecret]: Android Keystore `ks1:` on
+     * this platform; the legacy `zsx:` obfuscation where no
+     * platform key exists, i.e. desktop/iOS today -- see
+     * AtRestSecret's doc). A value stored by an older build in
+     * plain text (or legacy form) is migrated on read: it is
+     * rewritten sealed immediately, but only after the sealed
+     * form round-trips to the same password, so migration can
+     * never lose the credential. An unreadable sealed value
+     * (restored prefs from another device, dropped Keystore
+     * key) opens as blank; the proxy-only pair is then
+     * regenerated on next start and the LAN pair on next
+     * sharing enable, instead of silently running open.
      */
-    private fun readAiSettings(default: AiSettings): AiSettings {
-        val stored = prefs.getString("ai_settings", null)
-            ?.let { runCatching { aiJson.decodeFromString(AiSettings.serializer(), it) }.getOrNull() }
-            ?: return default
-        val migrated = stored.migratedSecrets()
-        if (migrated != stored) {
-            runCatching {
-                prefs.edit()
-                    .putString("ai_settings", aiJson.encodeToString(AiSettings.serializer(), migrated))
-                    .apply()
+    private fun readSealedSecret(key: String): String {
+        val raw = prefs.getString(key, null) ?: return ""
+        if (raw.isEmpty()) return ""
+        val opened = AtRestSecret.open(raw)
+        if (opened.isNotEmpty() && !raw.startsWith(AtRestSecret.PREFIX) &&
+            AtRestSecret.platformBacked
+        ) {
+            val sealed = AtRestSecret.seal(opened)
+            if (sealed.startsWith(AtRestSecret.PREFIX) && AtRestSecret.open(sealed) == opened) {
+                runCatching { prefs.edit().putString(key, sealed).apply() }
             }
         }
-        return migrated
+        return opened
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {
+        // appDesign can only be Glass (single-entry enum), including
+        // after a backup restore naming a removed design.
         val next = transform(_settings.value).copy(appDesign = AppDesign.Glass)
         _settings.value = next
         persist(next)
@@ -327,7 +344,10 @@ class SettingsRepository(context: Context) {
             putInt("accent_color", s.accentColor)
             putString("color_style", s.colorStyle.name)
             putString("color_contrast", s.colorContrast.name)
-            putString("app_design", s.appDesign.name)
+            // Removed-design keys stay deleted (see read()).
+            remove("app_design")
+            remove("bento_prefs")
+            remove("noir_prefs")
             putBoolean("amoled_black", s.amoledBlack)
             putString("language", s.language.name)
             putArgb("custom_color_download", s.customDownloadColor)
@@ -401,7 +421,7 @@ class SettingsRepository(context: Context) {
             putInt("socks_port", s.socksPort)
             putInt("local_proxy_port", s.localProxyPort)
             putString("socks_username", s.socksUsername)
-            putString("socks_password", s.socksPassword)
+            putString("socks_password", AtRestSecret.seal(s.socksPassword))
             putBoolean("lan_share_auth", s.lanShareAuth)
             putBoolean("socks_udp", s.socksEnableUdp)
             putString("remote_dns", s.remoteDns)
@@ -527,14 +547,13 @@ class SettingsRepository(context: Context) {
             putBoolean("kill_switch", s.killSwitch)
             putBoolean("block_screenshots", s.blockScreenshots)
 
-            putString("bento_prefs", aiJson.encodeToString(BentoPrefs.serializer(), s.bento))
-            putString("glass_prefs", aiJson.encodeToString(GlassPrefs.serializer(), s.glass))
-            putString("noir_prefs", aiJson.encodeToString(NoirPrefs.serializer(), s.noir))
+            putString("glass_prefs", prefsJson.encodeToString(GlassPrefs.serializer(), s.glass))
             putBoolean("detect_server_location", s.detectServerLocation)
             putBoolean("auto_geolocation", s.autoGeolocation)
             putBoolean("local_proxy_auth", s.localProxyAuth)
+            putString("local_proxy_username", s.localProxyUsername)
+            putString("local_proxy_password", AtRestSecret.seal(s.localProxyPassword))
             putBoolean("reconnect_on_network_change", s.reconnectOnNetworkChange)
-            putString("ai_settings", aiJson.encodeToString(AiSettings.serializer(), s.ai))
         }.apply()
     }
 
@@ -562,13 +581,13 @@ class SettingsRepository(context: Context) {
         private const val PREFS_NAME = "zed_settings"
         private const val KEY_ROUTING_DEFAULTS_MIGRATED = "routing_defaults_migrated"
         private const val KEY_LEAK_SAFE_DNS = "leak_safe_dns_migrated"
-        private const val KEY_BENTO_INTRO = "bento_design_intro"
+        private const val KEY_LEGACY_DESIGN_INTRO = "bento_design_intro"
         private const val KEY_HEV_DEFAULT = "hev_default_tun"
         private const val LEGACY_RENDEZVOUS = "amp"
         private const val LEGACY_DIRECT_DNS = "223.5.5.5"
 
         private val json = Json { ignoreUnknownKeys = true }
-        private val aiJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
+        private val prefsJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
         private val RULESETS = ListSerializer(RulesetItem.serializer())
 
         /** For windows outside MainActivity (QR scanner) that must

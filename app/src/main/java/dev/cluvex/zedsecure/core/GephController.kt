@@ -63,8 +63,9 @@ class GephController(context: Context) {
 
     /**
      * Starts the tunnel engine for [profile] on loopback
-     * [socksPort]/[httpPort] (picked by the caller near
-     * LocalPorts.GEPH, like Lantern). False means it never started;
+     * [socksPort]/[httpPort] (ephemeral ports picked by the
+     * caller; httpPort 0 binds no HTTP listener, which is how
+     * the tunnel path runs it). False means it never started;
      * [failure] says why. Readiness is [awaitReady]'s job.
      */
     fun start(profile: GephProfile, socksPort: Int, httpPort: Int): Boolean {

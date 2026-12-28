@@ -5,26 +5,46 @@ on:
   push:
     tags: ['v*']
 
+# Least privilege by default; each job below states exactly what it needs.
+# The build job executes repository code, Gradle, and the engine builds in
+# tools/get-cores.sh, so it gets a read-only token and no signing secrets.
+# Only the sign-and-publish job sees the signing key and a write token, and
+# it checks out no repository code at all: it signs the unsigned APK handed
+# over as a workflow artifact and uploads it to the release.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-android
   cancel-in-progress: false
 
 jobs:
-  apk:
+  build:
+    name: Build unsigned APK (no signing key, read-only token)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.name }}
     steps:
+      # persist-credentials: false keeps the token out of .git/config, where
+      # build scripts and fetched engine builds could otherwise read it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
       - name: Read the version
         id: v
-        run: echo "name=$(grep '^zedsecure.versionName=' gradle.properties | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -e
+          V=$(grep '^zedsecure.versionName=' gradle.properties | cut -d= -f2)
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::zedsecure.versionName '$V' is not a plain version string"; exit 1; }
+          echo "name=$V" >> "$GITHUB_OUTPUT"
 
       - name: Take every engine from its own build
         run: bash tools/get-cores.sh android
@@ -49,34 +69,111 @@ jobs:
           done
           find app/src/main/jniLibs -name '*.so' | sort
 
-      - name: Unlock signing
+      - name: Check the geo data against its pinned hashes
+        run: bash tools/check-geo.sh
+
+      - name: Build (unsigned; this job never sees the signing key)
+        run: |
+          set -e
+          # app/build.gradle.kts only signs the release build when
+          # keystore.properties exists. Refuse to build if one is somehow
+          # present, so this job can never produce a signed APK.
+          [ ! -e keystore.properties ] && [ ! -e release.keystore ] || {
+            echo "::error::signing material present in the build job; refusing"; exit 1; }
+          build() { ./gradlew --warning-mode all :app:assembleRelease; }
+          build || build
+
+      - name: Stage the unsigned APK for the signing job
+        run: |
+          set -e
+          mkdir -p unsigned
+          V='${{ steps.v.outputs.name }}'
+          src="app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk"
+          [ -f "$src" ] || { echo "::error::$src was not built (expected an unsigned release APK)"; exit 1; }
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if "$BT/apksigner" verify "$src" >/dev/null 2>&1; then
+            echo "::error::$src is already signed; the build job must produce an unsigned APK"; exit 1
+          fi
+          cp "$src" "unsigned/Vexa-$V-arm64-v8a-unsigned.apk"
+          ( cd unsigned && sha256sum "Vexa-$V-arm64-v8a-unsigned.apk" > SHA256SUMS-unsigned.txt )
+          ls -l unsigned
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-and-publish:
+    name: Sign and publish (signing key, write token, no repo code)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # contents: write publishes the release; actions: read lets
+      # `gh run download` fetch the unsigned APK artifact from the build
+      # job. Nothing else.
+      contents: write
+      actions: read
+    env:
+      V: ${{ needs.build.outputs.version }}
+    steps:
+      # No actions/checkout in this job: nothing from the repository is
+      # executed alongside the signing key. Java is only for apksigner.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "21" }
+
+      - name: Fetch the unsigned APK from the build job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          # The version string crosses from the build job; validate it
+          # again here before it is used in paths and the release tag.
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::version '$V' from the build job is not a plain version string"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$V" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $V in gradle.properties"; exit 1
+          fi
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name unsigned-apk --dir unsigned
+          ls -l unsigned
+          ( cd unsigned && sha256sum -c SHA256SUMS-unsigned.txt )
+
+      - name: Sign, name them for people, and forget the key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > release.keystore
-          { echo "storeFile=release.keystore"; echo "storePassword=$KEYSTORE_PASSWORD"
-            echo "keyPassword=$KEY_PASSWORD"; echo "keyAlias=$KEY_ALIAS"; } > keystore.properties
-
-      - name: Build
-        run: |
-          build() { ./gradlew --warning-mode all :app:assembleRelease; }
-          build || build
-
-      - name: Name them for people
-        run: |
           set -e
-          mkdir -p dist
-          V='${{ steps.v.outputs.name }}'
-          for abi in arm64-v8a; do
-            src="app/build/outputs/apk/release/app-$abi-release.apk"
-            [ -f "$src" ] || { echo "::error::$src was not built"; exit 1; }
-            cp "$src" "dist/Vexa-$V-$abi.apk"
-          done
+          umask 077
+          trap 'shred -u release.keystore 2>/dev/null || rm -f release.keystore' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          # apksigner cannot infer the keystore type from this filename, so
+          # detect it: JKS starts with the magic feedfeed, PKCS12 is DER.
+          magic=$(od -An -tx1 -N4 release.keystore | tr -d ' \n')
+          case "$magic" in
+            feedfeed) ks_type=JKS ;;
+            30*) ks_type=PKCS12 ;;
+            *) echo "::error::release keystore is neither JKS nor PKCS12 (magic $magic)"; exit 1 ;;
+          esac
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p dist
+          "$BT/zipalign" -p -f 4 "unsigned/Vexa-$V-arm64-v8a-unsigned.apk" aligned.apk
+          "$BT/apksigner" sign \
+            --ks release.keystore --ks-type "$ks_type" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled false \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --v4-signing-enabled false \
+            --out "dist/Vexa-$V-arm64-v8a.apk" aligned.apk
+          rm -f aligned.apk
           for apk in "dist/Vexa-$V-"*.apk; do
             "$BT/apksigner" verify "$apk"
             a=$("$BT/apksigner" verify --print-certs "$apk" | grep -m1 'SHA-256' | awk '{print $NF}')
@@ -86,14 +183,9 @@ jobs:
           ( cd dist && sha256sum "Vexa-$V-"*.apk > SHA256SUMS-android.txt )
           ls -l dist
 
-      - name: Forget the key
-        if: always()
-        run: shred -u release.keystore keystore.properties 2>/dev/null || rm -f release.keystore keystore.properties
-
       - name: Publish to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.name }}
         run: |
           set -e
           TAG="v$V"

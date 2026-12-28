@@ -167,12 +167,21 @@ Accept: application/json\r\nUser-Agent: rakhsh\r\nConnection: close\r\n\r\n",
 }
 
 async fn read_all_lenient<R: tokio::io::AsyncRead + Unpin>(s: &mut R) -> Vec<u8> {
+    // Cap the panel response: it is a JSON inbound list, and an unbounded
+    // read lets a hostile or broken panel exhaust memory. Over the cap we
+    // return nothing, so the caller fails closed on a malformed response.
+    const MAX_PANEL_RESPONSE: usize = 8 * 1024 * 1024;
     let mut buf = Vec::new();
     let mut tmp = [0u8; 8192];
     loop {
         match s.read(&mut tmp).await {
             Ok(0) => break,
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Ok(n) => {
+                if buf.len() + n > MAX_PANEL_RESPONSE {
+                    return Vec::new();
+                }
+                buf.extend_from_slice(&tmp[..n]);
+            }
             Err(_) => break,
         }
     }

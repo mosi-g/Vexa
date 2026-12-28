@@ -52,22 +52,6 @@ fun RakhshSheet(
     onDismiss: () -> Unit,
     onAdded: () -> Unit,
 ) {
-    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-        dev.cluvex.zedsecure.ui.noir.NoirSheet(
-            onDismiss = onDismiss,
-            title = stringResource(Res.string.rakhsh_add_title),
-        ) {
-            dev.cluvex.zedsecure.ui.platform.SecureWindow()
-            RakhshPanel(
-                repository = repository,
-                existingSubId = existingSubId,
-                onAdded = onAdded,
-                showTitle = false,
-                modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
-            )
-        }
-        return
-    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -123,22 +107,12 @@ private fun RakhshPanel(
         // Server-side build guide (docs/rakhsh-server.md in the repo):
         // how to stand up the four-route exit this sheet connects to.
         val guideLabel = stringResource(Res.string.rakhsh_server_guide)
-        if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = guideLabel,
-                onClick = { platform.openUri(RAKHSH_SERVER_GUIDE_URL) },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Secondary,
-                height = 52.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            OutlinedButton(
-                onClick = { platform.openUri(RAKHSH_SERVER_GUIDE_URL) },
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                Text(guideLabel, fontWeight = FontWeight.SemiBold)
-            }
+        OutlinedButton(
+            onClick = { platform.openUri(RAKHSH_SERVER_GUIDE_URL) },
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+        ) {
+            Text(guideLabel, fontWeight = FontWeight.SemiBold)
         }
         OutlinedTextField(
             value = toml,
@@ -169,24 +143,13 @@ private fun RakhshPanel(
             )
         }
         val label = stringResource(Res.string.rakhsh_add_routes)
-        if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = label,
-                onClick = { submit() },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
-                enabled = toml.isNotBlank(),
-                height = 52.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Button(
-                onClick = { submit() },
-                enabled = toml.isNotBlank(),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                Text(label, fontWeight = FontWeight.SemiBold)
-            }
+        Button(
+            onClick = { submit() },
+            enabled = toml.isNotBlank(),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+        ) {
+            Text(label, fontWeight = FontWeight.SemiBold)
         }
     }
 }

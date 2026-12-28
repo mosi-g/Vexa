@@ -90,8 +90,6 @@ import dev.cluvex.zedsecure.shared.resources.state_error
 import dev.cluvex.zedsecure.shared.resources.state_idle
 import dev.cluvex.zedsecure.shared.resources.state_reconnecting
 import dev.cluvex.zedsecure.shared.resources.title_speedtest
-import dev.cluvex.zedsecure.ui.bento.BentoActiveServer
-import dev.cluvex.zedsecure.ui.bento.BentoFlag
 import dev.cluvex.zedsecure.ui.connection.ConnectionUiState
 import dev.cluvex.zedsecure.ui.format.ltrIsolate
 import dev.cluvex.zedsecure.ui.home.ServerFlag
@@ -112,7 +110,7 @@ fun glassPhaseOf(state: ConnectionState): GlassZPhase = when (state) {
 fun GlassHome(
     ui: ConnectionUiState,
     info: NetworkInfo,
-    active: BentoActiveServer?,
+    active: dev.cluvex.zedsecure.ui.home.HomeActiveServer?,
     showLocation: Boolean,
     lockedNote: String?,
     localProxyAddress: String?,
@@ -377,7 +375,7 @@ private fun ConnectRectButton(phase: GlassZPhase, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ServerLine(active: BentoActiveServer?, flag: ServerFlag?, onBrowse: () -> Unit) {
+private fun ServerLine(active: dev.cluvex.zedsecure.ui.home.HomeActiveServer?, flag: ServerFlag?, onBrowse: () -> Unit) {
     val c = Glass.colors
     Row(
         Modifier
@@ -393,7 +391,7 @@ private fun ServerLine(active: BentoActiveServer?, flag: ServerFlag?, onBrowse: 
             Text(stringResource(Res.string.glass_choose_server), style = GlassType.subhead().copy(fontWeight = FontWeight.SemiBold), color = c.tint, maxLines = 1)
         } else {
             if (flag != null) {
-                BentoFlag(flag.country, size = 17.dp, corner = 9.dp, container = c.fill2, content = c.label)
+                GlassFlag(flag.country, size = 17.dp, corner = 9.dp, container = c.fill2, content = c.label)
             }
             Text(
                 active.name,
@@ -554,7 +552,7 @@ private fun CardLine(
             loading -> Skeleton(animate)
             value == null -> Text("—", style = GlassType.subhead().copy(fontWeight = FontWeight.SemiBold), color = c.label3)
             else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (flag != null) BentoFlag(flag, size = 16.dp, corner = 8.dp, container = c.fill2, content = c.label)
+                if (flag != null) GlassFlag(flag, size = 16.dp, corner = 8.dp, container = c.fill2, content = c.label)
                 Text(
                     value,
                     style = GlassType.subhead().copy(fontWeight = FontWeight.SemiBold),
