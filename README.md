@@ -146,10 +146,9 @@ your own account/session on your device.
 `tools/get-cores.sh` fetches/builds every engine at its pinned commit —
 including Lantern (radiance), wstunnel, the DNS cores, Geph and Rakhsh —
 before Gradle runs. Debug builds use a fixed debug signing key, so each
-build installs over the previous one without losing logins. The desktop
-codebase inherited from the base app is kept in tree
-(`./gradlew :desktop:packageDeb`, or `packageRpm` / `packageMsi` /
-`packageDmg`).
+build installs over the previous one without losing logins. This is an
+Android-only fork; the desktop and iOS sources of the base app are not
+included here.
 
 GitHub Actions workflows in this repository: **check** (compile check with
 all cores), **debug-apk** (full debug build with every core) and

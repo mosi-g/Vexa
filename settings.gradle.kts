@@ -26,7 +26,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ZedSecurePlus"
+rootProject.name = "Vexa"
 include(":app")
 include(":shared")
-include(":desktop")

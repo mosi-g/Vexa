@@ -10,7 +10,7 @@ CI runs this weekly and on demand in `.github/workflows/clean-build.yml`
 bash tools/get-cores.sh android   # engine binaries + app/libs/zedcore.aar
 GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --no-daemon --no-build-cache \
   --no-configuration-cache clean :app:assembleDebug \
-  :app:compileDebugAndroidTestKotlin :desktop:compileKotlin :shared:desktopTest
+  :app:compileDebugAndroidTestKotlin :shared:testAndroidHostTest
 ```
 
 The throwaway `GRADLE_USER_HOME` is what makes it truly clean: the wrapper
@@ -83,7 +83,6 @@ at low confidence rather than confirmed clean.
 | Material3 (Android + multiplatform) | 1.5.0-beta01 / 1.12.0-alpha03 | **Pre-release versions in production builds** — API/behaviour churn risk, not a known CVE; move to stable when available | High |
 | Small third-party (backdrop, reorderable, material-kolor, compose-native-tray) | 2.0.1 / 3.1.0 / 5.0.1 / 1.3.3 | No known CVEs; thin audit history is itself the risk | Low |
 | Test stack (espresso, runner/rules, androidx-junit, Robolectric) | 3.7.0 / 1.7.0 / 1.3.0 / 4.16.1 | Current; test-only exposure | Medium |
-| `org.junit.platform:junit-platform-launcher` (shared/desktop tests) | *unversioned* | Resolved transitively; pin it in the version catalog for reproducibility | High |
 | Gradle wrapper | 9.7.1 | `gradle-wrapper.properties` has **no `distributionSha256Sum`** — add one (below) | High |
 | Transitive dependencies | — | Not audited here and not locked: no `gradle.lockfile`, no `gradle/verification-metadata.xml` | High |
 
@@ -99,9 +98,9 @@ Ongoing coverage instead of a one-off scan:
   the SHA-pinned action revisions current. Review proposals — do not
   auto-merge matched-set bumps.
 - **Dependency report**: `clean-build.yml` uploads
-  `:app:dependencies --configuration releaseRuntimeClasspath` (and the
-  shared desktop equivalent) weekly as the `Vexa-dependency-report`
-  artifact. Locally: `./gradlew :app:dependencies --configuration releaseRuntimeClasspath`
+  `:app:dependencies --configuration releaseRuntimeClasspath` weekly as the
+  `Vexa-dependency-report` artifact. Locally:
+  `./gradlew :app:dependencies --configuration releaseRuntimeClasspath`
 - **OWASP dependency-check** was considered and not added: it needs an NVD
   API key and downloads a multi-GB vulnerability database per run, which is
   heavy for what Dependabot's alerts already cover. Revisit if a compliance
@@ -118,7 +117,7 @@ resulting diff before committing):
 
 # 2. Generate dependency verification metadata, then review every entry
 ./gradlew --write-verification-metadata sha256 \
-  :app:assembleDebug :desktop:compileKotlin :shared:desktopTest
+  :app:assembleDebug :shared:testAndroidHostTest
 #    commits gradle/verification-metadata.xml; expect to add trusted
 #    artifacts for plugin-portal / JetBrains compose-dev artifacts that
 #    cannot be checksum-verified the same way

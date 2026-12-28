@@ -51,7 +51,7 @@ jobs:
         run: |
           ./gradlew --no-daemon --no-build-cache --no-configuration-cache \
             clean :app:assembleDebug :app:compileDebugAndroidTestKotlin \
-            :desktop:compileKotlin :shared:desktopTest
+            :shared:testAndroidHostTest
       - name: Verify the arm64 APK came out of the clean build
         run: |
           set -e
@@ -71,9 +71,6 @@ jobs:
           ./gradlew --no-daemon --no-configuration-cache \
             :app:dependencies --configuration releaseRuntimeClasspath \
             > dependency-report/app-release-runtime.txt
-          ./gradlew --no-daemon --no-configuration-cache \
-            :shared:dependencies --configuration desktopRuntimeClasspath \
-            > dependency-report/shared-desktop-runtime.txt || true
           wc -l dependency-report/*.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

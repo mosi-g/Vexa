@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TARGET="${1:?android, ios, linux, linux-arm64, windows, windows-arm64, macos-arm64 or macos-x86_64}"
+TARGET="${1:-android}"
+if [ "$TARGET" != "android" ]; then
+  echo "get-cores.sh: unsupported target '$TARGET' (Android-only fork; only 'android' is supported)" >&2
+  exit 1
+fi
 CACHE="${CORES_CACHE:-$ROOT/build/cores}"
 
 # Compiler-environment hygiene. This script mixes host builds (cargo-ndk
@@ -170,12 +174,6 @@ unpack() {
   rm -rf "$dest"
   mkdir -p "$dest"
   extract "$zip" "$dest"
-}
-
-tor_tree() {
-  unpack "$1" "$2"
-  cp "$ROOT/app/src/main/assets/tor/bridges_default.lst" "$2/"
-  ( cd "$2" && find . -type f ! -name files.txt | sed 's#^\./##' | sort > files.txt )
 }
 
 pick() {
@@ -699,14 +697,6 @@ build_dnscore() {
 }
 
 case "$TARGET" in
-  ios)
-    dest="$ROOT/ios/Frameworks"
-    mkdir -p "$dest"
-    for fw in Zedcore Tor HevSocks5Tunnel Aether; do
-      rm -rf "$dest/$fw.xcframework"
-      extract "$(fetch ios "$fw.xcframework.zip")" "$dest"
-    done
-    ;;
   android)
     jni="$ROOT/app/src/main/jniLibs"
     mkdir -p "$ROOT/app/libs" "$jni"
@@ -733,73 +723,6 @@ case "$TARGET" in
       cp "$(fetch_geo "$dat")" "$ROOT/app/geo/$dat"
     done
     awk '$1 == "geo" { print $2 }' "$ROOT/tools/cores.txt" > "$ROOT/app/geo/geo.source"
-    ;;
-  linux|linux-x86_64|linux-arm64)
-    if [ "$TARGET" = linux-arm64 ]; then a=-arm64; cronet=libcronet-linux-arm64.so; else a=; cronet=libcronet.so; fi
-    bin="$ROOT/desktop/src/main/resources/bin/linux"
-    mkdir -p "$bin"
-    cp "$(fetch xray "xray-linux$a")" "$bin/xray"
-    cp "$(fetch xray "$cronet")" "$bin/libcronet.so"
-    cp "$(fetch zedscan "libzedscan-linux$a.so")" "$bin/libzedscan.so"
-    cp "$(fetch hev "hev-linux$a")" "$bin/hev-socks5-tunnel"
-    cp "$(fetch dns-tunnels "zeddns-linux$a")" "$bin/zeddns"
-    cp "$(fetch dns-tunnels "masterdns-linux$a")" "$bin/masterdns"
-    cp "$(fetch psiphon "psiphon-linux$a")" "$bin/psiphon"
-    tor_tree "$(fetch tor "tor-linux$a.zip")" "$bin/tor"
-    chmod +x "$bin/xray" "$bin/hev-socks5-tunnel" "$bin/zeddns" "$bin/masterdns" "$bin/psiphon"
-    if [ "$TARGET" = linux-arm64 ]; then
-      fetch_aether aether-linux-arm64.tar.gz "$bin/aether"
-    else
-      fetch_aether aether-linux-x86_64.tar.gz "$bin/aether"
-    fi
-    ;;
-  windows|windows-x86_64|windows-arm64)
-    bin="$ROOT/desktop/src/main/resources/bin/windows"
-    mkdir -p "$bin"
-    if [ "$TARGET" = windows-arm64 ]; then
-      a=-arm64; cronet=libcronet-windows-arm64.dll
-      rm -f "$bin/msys-2.0.dll"
-      zeptun=zeptun-windows-arm64.zip; hev=hev-windows-arm64.zip; hev_files="hev-socks5-tunnel.exe"
-    else
-      a=; cronet=libcronet.dll
-      zeptun=zeptun-windows-x86_64.zip; hev=hev-windows.zip; hev_files="hev-socks5-tunnel.exe msys-2.0.dll"
-    fi
-    cp "$(fetch xray "xray-windows$a.exe")" "$bin/xray.exe"
-    cp "$(fetch xray "$cronet")" "$bin/libcronet.dll"
-    cp "$(fetch zedscan "zedscan-windows$a.dll")" "$bin/zedscan.dll"
-    unpack "$(fetch zeptun "$zeptun")" "$CACHE/zeptun-windows"
-    for f in zeptun.exe wintun.dll wintun-LICENSE.txt; do pick "$CACHE/zeptun-windows" "$f" "$bin/$f"; done
-    unpack "$(fetch hev "$hev")" "$CACHE/hev-windows"
-    for f in $hev_files; do pick "$CACHE/hev-windows" "$f" "$bin/$f"; done
-    cp "$(fetch dns-tunnels "zeddns-windows$a.exe")" "$bin/zeddns.exe"
-    cp "$(fetch dns-tunnels "masterdns-windows$a.exe")" "$bin/masterdns.exe"
-    cp "$(fetch psiphon "psiphon-windows$a.exe")" "$bin/psiphon.exe"
-    unpack "$(fetch openconnect openconnect-windows.zip)" "$bin/openconnect"
-    tor_tree "$(fetch tor tor-windows.zip)" "$bin/tor"
-    if [ "$TARGET" = windows-arm64 ]; then
-      rm -f "$bin/aether.exe"
-    else
-      fetch_aether aether-windows-x86_64.zip "$bin/aether.exe"
-    fi
-    ;;
-  macos-arm64|macos-x86_64)
-    arch=${TARGET#macos-}
-    bin="$ROOT/desktop/src/main/resources/bin/macos"
-    mkdir -p "$bin"
-    cp "$(fetch xray "xray-macos-$arch")" "$bin/xray"
-    cp "$(fetch zeptun zeptun-darwin-universal)" "$bin/zeptun"
-    cp "$(fetch dns-tunnels "zeddns-macos-$arch")" "$bin/zeddns"
-    cp "$(fetch dns-tunnels "masterdns-macos-$arch")" "$bin/masterdns"
-    cp "$(fetch psiphon "psiphon-macos-$arch")" "$bin/psiphon"
-    cp "$(fetch hev "hev-macos-$arch")" "$bin/hev-socks5-tunnel"
-    cp "$(fetch zedscan "libzedscan-macos-$arch.dylib")" "$bin/libzedscan.dylib"
-    tor_tree "$(fetch tor "tor-macos-$arch.zip")" "$bin/tor"
-    chmod +x "$bin/xray" "$bin/zeptun" "$bin/zeddns" "$bin/masterdns" "$bin/psiphon" "$bin/hev-socks5-tunnel"
-    fetch_aether "aether-macos-$arch.tar.gz" "$bin/aether"
-    ;;
-  *)
-    echo "unknown target $TARGET" >&2
-    exit 1
     ;;
 esac
 echo "cores for $TARGET are in place"

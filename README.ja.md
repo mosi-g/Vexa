@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/CluvexStudio/ZedSecure/releases/latest"><img src="https://img.shields.io/github/v/release/CluvexStudio/ZedSecure?style=flat-square&color=C7F24E&labelColor=15170B&label=release" alt="最新リリース"></a>
   <a href="https://play.google.com/store/apps/details?id=com.zedsecure.vpn"><img src="https://img.shields.io/badge/Google%20Play-install-C7F24E?style=flat-square&labelColor=15170B" alt="Google Play"></a>
-  <img src="https://img.shields.io/badge/Android%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-C7F24E?style=flat-square&labelColor=15170B" alt="Android、Linux、Windows、macOS">
+  <img src="https://img.shields.io/badge/Android%20%C2%B7%20ARM64-C7F24E?style=flat-square&labelColor=15170B" alt="Android ARM64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-C7F24E?style=flat-square&labelColor=15170B" alt="AGPL-3.0"></a>
 </p>
 
@@ -36,7 +36,7 @@ ZedSecure は Android、Linux、Windows、macOS 向けの VPN・プロキシク�
 | IKEv2 | Android 組み込みの IPsec クライアント |
 | SSH | 単体で、または上記いずれかを経由して |
 
-Android ではすべてのエンジンを使えます。Linux、Windows、macOS では Xray、sing-box、DNS トンネル、SSH を使えます。
+Android ではすべてのエンジンを使えます。このリポジトリは Android 専用で、デスクトップ版と iOS 版のソースは含まれていません。
 
 ## 機能
 
@@ -53,21 +53,14 @@ Android ではすべてのエンジンを使えます。Linux、Windows、macOS 
 
 **Android:** Vexa の APK は ARM64（`arm64-v8a`）専用です。`armeabi-v7a`、`x86`、`x86_64` 向けの Android APK はありません。
 
-**Linux:** Releases から x86_64 用または ARM64 用の `.deb`、`.rpm`、`.AppImage`、`.tar.gz` を入手できます。Arch Linux では、コミュニティパッケージ [`zedsecure-bin`](https://aur.archlinux.org/packages/zedsecure-bin) が AUR にあります：`yay -S zedsecure-bin`。NixOS では `nix run github:CluvexStudio/ZedSecure` を実行します。
-
-**Windows:** x64 用または ARM64 用の `.msi` インストーラー、またはポータブル版の `.zip`。
-
-**macOS:** Apple Silicon 用または Intel 用の `.dmg`。アプリは公証（notarize）されていないため、初回は右クリックして「開く」を選んで起動してください。
-
 ## ビルド
 
 ```sh
-./tools/get-cores.sh android     # or linux, linux-arm64, windows, windows-arm64, macos-arm64, macos-x86_64
+./tools/get-cores.sh android     # Android (default)
 ./gradlew :app:assembleRelease   # ARM64 only (arm64-v8a split)
-./gradlew :desktop:packageDeb    # or packageRpm, packageMsi, packageDmg
 ```
 
-各エンジンは [ZedSecure-Cores](https://github.com/CluvexStudio/ZedSecure-Cores) で、エンジンごとに 1 つのワークフローを使い、その `pins.txt` に記載されたフォークと正確なコミットからビルドされます。[`tools/cores.txt`](tools/cores.txt) には、各リリースが使うビルドが記載されています。`v*` タグをプッシュすると、CI で Android とすべてのデスクトップ OS 向けにビルドされ、1 つのリリースにまとめられます。Android とデスクトップは同じバージョンを共有します。
+各エンジンは [ZedSecure-Cores](https://github.com/CluvexStudio/ZedSecure-Cores) で、エンジンごとに 1 つのワークフローを使い、その `pins.txt` に記載されたフォークと正確なコミットからビルドされます。[`tools/cores.txt`](tools/cores.txt) には、各リリースが使うビルドが記載されています。`v*` タグをプッシュすると、CI で Android 向けにビルドされリリースが作られます。
 
 ## クレジット
 

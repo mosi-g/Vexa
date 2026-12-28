@@ -6,8 +6,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val iosTargets = providers.gradleProperty("zedsecure.ios").orNull == "true"
-
 kotlin {
     jvmToolchain(17)
 
@@ -20,20 +18,9 @@ kotlin {
         namespace = "dev.cluvex.zedsecure.shared"
         compileSdk = 37
         minSdk = 24
-    }
-    jvm("desktop") {
-        testRuns["test"].executionTask.configure {
-            useJUnitPlatform()
-        }
-    }
-    if (iosTargets) {
-        listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
-            target.binaries.framework {
-                baseName = "ZedShared"
-                isStatic = true
-                binaryOption("bundleId", "dev.cluvex.zedsecure.shared")
-            }
-        }
+
+        // Host JVM tests for commonTest (:shared:testAndroidHostTest).
+        withHostTestBuilder {}
     }
 
     sourceSets {
@@ -79,37 +66,16 @@ kotlin {
                 implementation(libs.androidx.webkit)
             }
         }
-        getByName("desktopMain") {
-            dependsOn(jvmMain)
-            dependencies {
-                implementation(compose.desktop.currentOs)
-                implementation(libs.kotlinx.coroutines.swing)
-            }
-        }
         val commonTest = getByName("commonTest") {
             dependencies {
                 implementation(kotlin("test"))
             }
         }
-        // The JVM (desktop) target is where commonTest runs in CI
-        // (:shared:desktopTest); useJUnitPlatform() on the desktop
-        // test task makes kotlin("test") resolve to its JUnit 5 variant.
-        getByName("desktopTest") {
+        getByName("androidHostTest") {
             dependsOn(commonTest)
             dependencies {
-                implementation("org.junit.platform:junit-platform-launcher")
+                implementation(libs.junit)
             }
-        }
-        if (iosTargets) {
-            val iosMain = create("iosMain") {
-                dependsOn(getByName("commonMain"))
-                dependencies {
-                    implementation(libs.snakeyaml.engine.kmp)
-                    implementation(libs.compose.ui.backhandler)
-                }
-            }
-            getByName("iosArm64Main").dependsOn(iosMain)
-            getByName("iosSimulatorArm64Main").dependsOn(iosMain)
         }
     }
 }
