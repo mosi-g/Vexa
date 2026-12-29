@@ -309,6 +309,7 @@ private fun GlassRoot(
             add(GlassEntry(stringResource(Res.string.title_ui_settings), stringResource(Res.string.glass_design_name), SettingsArts.Appearance, listOf(stringResource(Res.string.summary_ui_settings), stringResource(Res.string.home_design_title))) { onOpen(SettingsPage.Ui) })
             add(GlassEntry(stringResource(Res.string.nav_style_title), null, SettingsArts.Mode, listOf(navTabsSummary(settings))) { onOpen(SettingsPage.NavBar) })
             add(GlassEntry(stringResource(Res.string.monitor_title), null, SettingsArts.Monitor, listOf(stringResource(Res.string.monitor_subtitle))) { onOpen(SettingsPage.Monitor) })
+            add(GlassEntry(stringResource(Res.string.privacy_title), null, SettingsArts.Privacy, listOf(stringResource(Res.string.screenshot_block_title))) { onOpen(SettingsPage.Privacy) })
         },
         buildList {
             add(GlassEntry(stringResource(Res.string.title_speedtest), null, SettingsArts.SpeedTest, listOf(stringResource(Res.string.summary_speedtest))) { onOpen(SettingsPage.SpeedTest) })

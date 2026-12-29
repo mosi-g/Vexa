@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.cluvex.zedsecure.platform.secureRandomToken
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.platform.LocalPlatform
@@ -72,14 +73,128 @@ fun PrivacyPage(
 
         Spacer(Modifier.height(12.dp))
 
-        // Screenshot blocking (secure by default) and the passive
-        // root/tamper warning.
+        // Every privacy switch that exists in the app, grouped.
+        // Each writes the same AppSettings field as its dedicated
+        // page (see PrivacyToggles), so the two never disagree.
+        Text(
+            stringResource(Res.string.privacy_group_protection),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(8.dp))
         SettingsGroup {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.kill_switch),
+                summary = stringResource(Res.string.kill_switch_sum),
+                checked = settings.killSwitch,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.killSwitch(it, v) } },
+            )
             SettingsSwitchRow(
                 title = stringResource(Res.string.screenshot_block_title),
                 summary = stringResource(Res.string.screenshot_block_sum),
                 checked = settings.blockScreenshots,
-                onCheckedChange = { v -> onUpdate { it.copy(blockScreenshots = v) } },
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.blockScreenshots(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.glass_proxy_auth_title),
+                summary = stringResource(Res.string.glass_proxy_auth_sum),
+                checked = settings.localProxyAuth,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.localProxyAuth(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.title_pref_proxy_sharing_enabled),
+                summary = stringResource(Res.string.summary_pref_proxy_sharing_enabled),
+                checked = settings.proxySharing,
+                onCheckedChange = { v ->
+                    onUpdate { PrivacyToggles.proxySharing(it, v) { secureRandomToken(PrivacyToggles.LAN_PASSWORD_LENGTH) } }
+                },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.title_pref_lan_auth),
+                summary = stringResource(Res.string.summary_pref_lan_auth),
+                checked = settings.lanShareAuth,
+                enabled = settings.proxySharing,
+                onCheckedChange = { v ->
+                    onUpdate { PrivacyToggles.lanShareAuth(it, v) { secureRandomToken(PrivacyToggles.LAN_PASSWORD_LENGTH) } }
+                },
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text(
+            stringResource(Res.string.privacy_group_network),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        SettingsGroup {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.title_pref_ipv6_enabled),
+                summary = stringResource(Res.string.summary_pref_ipv6_enabled),
+                checked = settings.enableIpv6,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.enableIpv6(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.title_pref_local_dns_enabled),
+                summary = stringResource(Res.string.summary_pref_local_dns_enabled),
+                checked = settings.localDnsEnabled,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.localDns(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.title_singbox_strict_route),
+                summary = stringResource(Res.string.summary_singbox_strict_route),
+                checked = settings.singBoxStrictRoute,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.strictRoute(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.glass_net_change_title),
+                summary = stringResource(Res.string.glass_net_change_sum),
+                checked = settings.reconnectOnNetworkChange,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.reconnectOnNetworkChange(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.routing_block_ads),
+                summary = stringResource(Res.string.routing_block_ads_desc),
+                checked = settings.blockAds,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.blockAds(it, v) } },
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text(
+            stringResource(Res.string.privacy_group_tracking),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        SettingsGroup {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.auto_geolocation_title),
+                summary = stringResource(Res.string.auto_geolocation_sum),
+                checked = settings.autoGeolocation,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.autoGeolocation(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.glass_detect_location_title),
+                summary = stringResource(Res.string.glass_detect_location_sum),
+                checked = settings.detectServerLocation,
+                enabled = settings.autoGeolocation,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.detectServerLocation(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.settings_auto_update_subs),
+                summary = stringResource(Res.string.settings_auto_update_subs_sub),
+                checked = settings.autoUpdateSubscriptions,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.autoUpdateSubscriptions(it, v) } },
+            )
+            SettingsSwitchRow(
+                title = stringResource(Res.string.title_pref_is_booted),
+                summary = stringResource(Res.string.summary_pref_is_booted),
+                checked = settings.autoConnectOnBoot,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.autoConnectOnBoot(it, v) } },
             )
         }
 

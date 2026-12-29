@@ -2308,4 +2308,7 @@
     <string name="subscription_http_warning_title">لینک اشتراک بدون رمزنگاری</string>
     <string name="subscription_http_warning_body">این اشتراک با http:// است؛ یعنی لینک و فهرست سرورها بدون رمزنگاری منتقل می‌شوند و در مسیر قابل خواندن یا تغییرند. همچنان کار می‌کند، اما اگر ارائه‌دهنده نسخهٔ https:// همین لینک را دارد، همان را ترجیح دهید.</string>
     <string name="cleartext_blocked_body">این آدرس http:// است. وکزا اتصال بدون رمزنگاری را فقط برای لینک‌های اشتراکی که خودتان اضافه می‌کنید مجاز می‌داند؛ بقیهٔ آدرس‌ها باید https:// باشند.</string>
+    <string name="privacy_group_protection">محافظت</string>
+    <string name="privacy_group_network">نشتی شبکه</string>
+    <string name="privacy_group_tracking">ردیابی و فعالیت پس‌زمینه</string>
 </resources>

@@ -2330,4 +2330,7 @@
     <string name="subscription_http_warning_title">Unencrypted subscription link</string>
     <string name="subscription_http_warning_body">This subscription uses http://, so the link and the server list travel unencrypted and can be read or changed on the way. It will still work, but prefer the https:// version of the link from your provider if one exists.</string>
     <string name="cleartext_blocked_body">This address uses http://. Vexa only allows unencrypted connections for subscription links you add yourself; everything else needs https://.</string>
+    <string name="privacy_group_protection">Protection</string>
+    <string name="privacy_group_network">Network leaks</string>
+    <string name="privacy_group_tracking">Tracking and background activity</string>
 </resources>
