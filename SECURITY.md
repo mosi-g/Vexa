@@ -72,3 +72,12 @@ evidence for each release is on-device testing.
 https://github.com/mosi-g/Vexa/issues
 Report vulnerabilities via the repository Issues and do not publish
 exploitable details until fixed.
+
+## Pinning status
+
+The release signing-certificate pin and SPKI pins are frameworks
+only and are **not yet active** in shipped builds: no verified
+fingerprint/pin values are baked in yet (see docs/BUILD.md,
+"Release signing-certificate pin" and "SPKI pins"). Do not rely
+on certificate pinning until a release notes entry says the real
+values shipped.

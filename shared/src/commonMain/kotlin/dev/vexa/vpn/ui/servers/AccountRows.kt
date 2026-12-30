@@ -63,6 +63,7 @@ internal fun accountSubtitle(account: Subscription?, proton: Boolean = false): S
     if (account.isGeph) {
         return listOf(
             stringResource(Res.string.geph_free_access),
+            stringResource(Res.string.geph_direct_only),
             stringResource(Res.string.servers_count, account.serverCount),
         ).joinToString(" · ")
     }

@@ -206,7 +206,7 @@
     <string name="raw_leak_open_inbound">A local SOCKS/HTTP proxy inbound is open without your own password, or bound beyond this device, so other apps or devices could use your connection.</string>
     <string name="import_warning_title">Check this import</string>
     <string name="import_warning_body">Nothing is saved or downloaded until you confirm:</string>
-    <string name="import_warning_insecure_tls">Certificate verification is turned off (insecure / skip-cert-verify), so someone on the network could impersonate the server and read or change traffic.</string>
+    <string name="import_warning_insecure_tls">Certificate verification is turned off (insecure / skip-cert-verify), so anyone on the network path can impersonate this server and read or change your traffic without any warning. Only keep this if the provider truly requires it.</string>
     <string name="webview_tunnel_warning">You are connected, but this sign-in page cannot use the tunnel yet, so the site will see your real IP address. Disconnect first if that matters.</string>
     <string name="servers_usage">↓\u00A0%1$s · ↑\u00A0%2$s</string>
     <string name="saved">Saved</string>
@@ -1372,9 +1372,9 @@
     <string name="subs_support">Support</string>
     <string name="subs_website">Website</string>
     <string name="deeplink_subscription_title">Add this subscription?</string>
-    <string name="deeplink_subscription_body">A link asked to add a subscription. Only add ones from providers you trust.</string>
+    <string name="deeplink_subscription_body">A link asked to add a subscription from an unknown source. Only add ones from providers you trust — a hostile list can send your traffic through someone else's servers. Nothing connects automatically.</string>
     <string name="deeplink_config_title">Import this config?</string>
-    <string name="deeplink_config_body">A link asked to add a server. Nothing connects until you choose it.</string>
+    <string name="deeplink_config_body">A link asked to add a server from an unknown source. Only add servers you trust. Nothing connects automatically — it only connects when you choose it yourself.</string>
     <string name="deeplink_insecure_warning">Warning: this server turns off certificate verification, so someone on the network could impersonate it.</string>
     <string name="deeplink_add_subscription">Add subscription</string>
     <string name="deeplink_import">Import</string>
@@ -1630,7 +1630,7 @@
     <string name="glass_live_mode_proxy">Proxy only</string>
     <string name="glass_live_mode_system">System proxy</string>
     <string name="glass_detect_location_title">Show server locations</string>
-    <string name="glass_detect_location_sum">Look up each server's country while testing and show its flag in the server list. Server addresses are sent to a lookup service.</string>
+    <string name="glass_detect_location_sum">Look up each server's claimed country while testing and show its flag in the server list. The flag is a lookup claim, not proof of where traffic exits. Server addresses are sent to a lookup service.</string>
     <string name="glass_net_change_title">Rebuild on network change</string>
     <string name="glass_net_change_sum">When you move between Wi-Fi and mobile data, the tunnel moves too, so WireGuard and Hysteria keep working.</string>
     <string name="glass_proxy_auth_title">Password on the local proxy</string>
@@ -2131,6 +2131,7 @@
     <string name="geph_add_title">Geph</string>
     <string name="geph_added">Geph added</string>
     <string name="geph_free_access">Free account</string>
+    <string name="geph_direct_only">Direct only</string>
     <string name="geph_hint">One tap creates a free Geph account on this device (the core solves a proof-of-work puzzle; it can take a few minutes) and installs it as an account. Or paste the secret of an account you already have; it is checked with Geph before anything is saved, and stored sealed — it is never shown again.</string>
     <string name="geph_first_run_note">If it does not connect on your network, turn on a VPN outside the app for the first run.</string>
     <string name="geph_unavailable">The Geph core is not available on this device (arm64/armv7 Android only).</string>
@@ -2237,7 +2238,7 @@
     <string name="backup_wrong_password">Wrong password — nothing was changed</string>
     <string name="backup_corrupt">This backup file is damaged or was tampered with — nothing was changed</string>
     <string name="backup_legacy_title">Unencrypted backup file</string>
-    <string name="backup_legacy_body">Warning: this is an old, unencrypted backup. Anyone who has this file can read your server keys and passwords in plain text. Only restore it if you trust where it came from, and delete it afterwards. New backups are always encrypted with a password.</string>
+    <string name="backup_legacy_body">Warning: this is an old, unencrypted backup. Anyone who has this file can read your server keys and passwords in plain text. Only restore it if you trust where it came from, treat it like a password file, and delete it afterwards. New backups are always encrypted with a password.</string>
     <string name="backup_legacy_confirm">Restore anyway</string>
     <string name="error_report_group">Error report</string>
     <string name="error_report_share">Share error report</string>
@@ -2267,7 +2268,7 @@
     <string name="chain_dns_invalid_title">Invalid DNS entry</string>
     <string name="chain_dns_invalid_body">Enter an IP address (for example 9.9.9.9) or an https DoH URL. Invalid entries are ignored and a safe default is used instead, so queries never leak outside the tunnel.</string>
     <string name="subscription_http_warning_title">Unencrypted subscription link</string>
-    <string name="subscription_http_warning_body">This subscription uses http://, so the link and the server list travel unencrypted and can be read or changed on the way. It will still work, but prefer the https:// version of the link from your provider if one exists.</string>
+    <string name="subscription_http_warning_body">This subscription uses http://, so anyone on the network path can read your server keys and passwords, or replace the list with their own servers. It will only refresh when you update it manually — automatic updates skip http:// links. Prefer the https:// version from your provider if one exists.</string>
     <string name="cleartext_blocked_body">This address uses http://. Vexa only allows unencrypted connections for subscription links you add yourself; everything else needs https://.</string>
     <string name="privacy_group_protection">Protection</string>
     <string name="privacy_group_network">Network leaks</string>

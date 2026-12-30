@@ -3572,6 +3572,17 @@ class ConfigRepository(private val store: KeyValueStore) {
     suspend fun updateDueSubscriptions(globalIntervalHours: Int): Int {
         var ok = 0
         dueSubscriptions(globalIntervalHours).forEach { sub ->
+            // Unattended updates never fetch an http://
+            // subscription, even one confirmed once manually:
+            // cleartext answers can be read/forged on the path,
+            // so http refreshes stay manual-only.
+            if (ImportWarnings.isCleartextHttp(sub.url)) {
+                LogBus.append(
+                    "W/Subscription auto-update skipped: http:// subscriptions " +
+                        "only refresh manually",
+                )
+                return@forEach
+            }
             if (updateSubscription(sub.id).isSuccess) ok++
         }
         return ok

@@ -37,7 +37,7 @@
     <string name="raw_leak_open_inbound">یک پروکسی محلی SOCKS/HTTP بدون رمز خودتان باز است یا فراتر از این دستگاه گوش می‌دهد؛ برنامه‌ها یا دستگاه‌های دیگر می‌توانند از اتصال شما استفاده کنند.</string>
     <string name="import_warning_title">این وارد کردن را بررسی کنید</string>
     <string name="import_warning_body">تا تأیید نکنید، چیزی ذخیره یا دانلود نمی‌شود:</string>
-    <string name="import_warning_insecure_tls">بررسی گواهی خاموش است (insecure / skip-cert-verify)؛ کسی در مسیر می‌تواند خود را جای سرور جا بزند و ترافیک را بخواند یا تغییر دهد.</string>
+    <string name="import_warning_insecure_tls">بررسی گواهی خاموش است (insecure / skip-cert-verify)؛ هر کسی در مسیر شبکه می‌تواند بدون هیچ هشداری خود را جای این سرور جا بزند و ترافیکتان را بخواند یا تغییر دهد. فقط وقتی نگهش دارید که ارائه‌دهنده واقعاً لازمش بداند.</string>
     <string name="webview_tunnel_warning">وصل هستی، ولی این صفحهٔ ورود هنوز نمی‌تواند از تونل استفاده کند، پس سایت آی‌پی واقعی‌ات را می‌بیند. اگر مهم است اول قطع کن.</string>
     <string name="servers_usage">↓\u00A0%1$s · ↑\u00A0%2$s</string>
     <string name="servers_actions">گزینه‌های بیشتر</string>
@@ -1350,9 +1350,9 @@
     <string name="subs_support">پشتیبانی</string>
     <string name="subs_website">وب‌سایت</string>
     <string name="deeplink_subscription_title">این سابسکریپشن اضافه شود؟</string>
-    <string name="deeplink_subscription_body">یک لینک می‌خواهد سابسکریپشنی اضافه کند. فقط از ارائه‌دهنده‌هایی که به آن‌ها اعتماد دارید اضافه کنید.</string>
+    <string name="deeplink_subscription_body">یک لینک از منبعی ناشناس می‌خواهد سابسکریپشنی اضافه کند. فقط از ارائه‌دهنده‌هایی که به آن‌ها اعتماد دارید اضافه کنید؛ فهرست مخرب می‌تواند ترافیکتان را از سرورهای دیگری رد کند. هیچ‌چیز خودکار وصل نمی‌شود.</string>
     <string name="deeplink_config_title">این کانفیگ وارد شود؟</string>
-    <string name="deeplink_config_body">یک لینک می‌خواهد سروری اضافه کند. تا خودتان انتخابش نکنید، به آن وصل نمی‌شوید.</string>
+    <string name="deeplink_config_body">یک لینک از منبعی ناشناس می‌خواهد سروری اضافه کند. فقط سرورهایی را اضافه کنید که به آن‌ها اعتماد دارید. هیچ‌چیز خودکار وصل نمی‌شود؛ فقط وقتی خودتان انتخابش کنید وصل می‌شود.</string>
     <string name="deeplink_insecure_warning">هشدار: این سرور بررسی گواهی را خاموش می‌کند و کسی در مسیر می‌تواند خود را جای آن جا بزند.</string>
     <string name="deeplink_add_subscription">افزودن سابسکریپشن</string>
     <string name="deeplink_import">وارد کردن</string>
@@ -1608,7 +1608,7 @@
     <string name="glass_live_mode_proxy">فقط پروکسی</string>
     <string name="glass_live_mode_system">پروکسی سیستم</string>
     <string name="glass_detect_location_title">نمایش موقعیت سرورها</string>
-    <string name="glass_detect_location_sum">هنگام تست، کشور هر سرور پیدا می‌شود و پرچمش در فهرست سرورها نشان داده می‌شود. آدرس سرورها به یک سرویس جستجو فرستاده می‌شود.</string>
+    <string name="glass_detect_location_sum">هنگام تست، کشور ادعایی هر سرور پیدا می‌شود و پرچمش در فهرست سرورها نشان داده می‌شود. پرچم فقط ادعای سرویس جستجوست، نه اثبات محل خروج ترافیک. آدرس سرورها به یک سرویس جستجو فرستاده می‌شود.</string>
     <string name="glass_net_change_title">ساخت دوباره هنگام تغییر شبکه</string>
     <string name="glass_net_change_sum">با جابه‌جایی بین وای‌فای و دیتا، تونل هم جابه‌جا می‌شود تا WireGuard و Hysteria قطع نشوند.</string>
     <string name="glass_proxy_auth_title">رمز روی پروکسی محلی</string>
@@ -2109,6 +2109,7 @@
     <string name="geph_add_title">Geph (گف)</string>
     <string name="geph_added">Geph اضافه شد</string>
     <string name="geph_free_access">حساب رایگان</string>
+    <string name="geph_direct_only">فقط مستقیم</string>
     <string name="geph_hint">با یک ضربه یک حساب رایگان Geph روی همین دستگاه ساخته می‌شود (هسته یک پازل اثبات کار حل می‌کند و ممکن است چند دقیقه طول بکشد) و به‌صورت حساب نصب می‌شود. یا سکرت حسابی را که دارید بچسبانید؛ قبل از ذخیره با Geph بررسی می‌شود و مهرشده نگه داشته می‌شود — دیگر هرگز نشان داده نمی‌شود.</string>
     <string name="geph_first_run_note">در صورت وصل نشدن روی نت شما، برای اولین راه‌اندازی یک وی‌پی‌ان خارج از اپ روشن کنید</string>
     <string name="geph_unavailable">هستهٔ Geph روی این دستگاه موجود نیست (فقط اندروید arm64/armv7).</string>
@@ -2215,7 +2216,7 @@
     <string name="backup_wrong_password">رمز اشتباه است — چیزی تغییر نکرد</string>
     <string name="backup_corrupt">این فایل پشتیبان آسیب دیده یا دست‌کاری شده است — چیزی تغییر نکرد</string>
     <string name="backup_legacy_title">فایل پشتیبان بدون رمز</string>
-    <string name="backup_legacy_body">هشدار: این یک پشتیبان قدیمی و بدون رمز است. هر کسی این فایل را داشته باشد می‌تواند کلیدها و رمزهای سرورهایتان را به‌صورت متن ساده بخواند. فقط اگر به منبعش اعتماد دارید بازگردانی کنید و بعد حذفش کنید. پشتیبان‌های جدید همیشه با رمز رمزنگاری می‌شوند.</string>
+    <string name="backup_legacy_body">هشدار: این یک پشتیبان قدیمی و بدون رمز است. هر کسی این فایل را داشته باشد می‌تواند کلیدها و رمزهای سرورهایتان را به‌صورت متن ساده بخواند. فقط اگر به منبعش اعتماد دارید بازگردانی کنید، مثل فایل رمز با آن رفتار کنید و بعد حذفش کنید. پشتیبان‌های جدید همیشه با رمز رمزنگاری می‌شوند.</string>
     <string name="backup_legacy_confirm">با این حال بازگردانی کن</string>
     <string name="error_report_group">گزارش خطا</string>
     <string name="error_report_share">اشتراک‌گذاری گزارش خطا</string>
@@ -2245,7 +2246,7 @@
     <string name="chain_dns_invalid_title">ورودی DNS نامعتبر</string>
     <string name="chain_dns_invalid_body">یک آی‌پی (مثلاً 9.9.9.9) یا آدرس https برای DoH وارد کنید. ورودی نامعتبر نادیده گرفته می‌شود و پیش‌فرض امن به کار می‌رود تا پرس‌وجوها بیرون تونل نشت نکنند.</string>
     <string name="subscription_http_warning_title">لینک اشتراک بدون رمزنگاری</string>
-    <string name="subscription_http_warning_body">این اشتراک با http:// است؛ یعنی لینک و فهرست سرورها بدون رمزنگاری منتقل می‌شوند و در مسیر قابل خواندن یا تغییرند. همچنان کار می‌کند، اما اگر ارائه‌دهنده نسخهٔ https:// همین لینک را دارد، همان را ترجیح دهید.</string>
+    <string name="subscription_http_warning_body">این اشتراک با http:// است؛ یعنی هر کسی در مسیر شبکه می‌تواند کلیدها و رمزهای سرورهایتان را بخواند یا فهرست را با سرورهای خودش عوض کند. فقط با به‌روزرسانی دستی تازه می‌شود و به‌روزرسانی خودکار لینک‌های http:// را رد می‌کند. اگر ارائه‌دهنده نسخهٔ https:// دارد، همان را ترجیح دهید.</string>
     <string name="cleartext_blocked_body">این آدرس http:// است. وکزا اتصال بدون رمزنگاری را فقط برای لینک‌های اشتراکی که خودتان اضافه می‌کنید مجاز می‌داند؛ بقیهٔ آدرس‌ها باید https:// باشند.</string>
     <string name="privacy_group_protection">محافظت</string>
     <string name="privacy_group_network">نشتی شبکه</string>

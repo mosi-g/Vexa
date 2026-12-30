@@ -59,6 +59,7 @@
     <string name="dohsetup_aether_psiphon_sum">Run Psiphon inside the Aether tunnel. When this is on, do not set Psiphon to CDN auto mode</string>
     <string name="dohsetup_aether_tor">Tor over Aether</string>
     <string name="dohsetup_aether_tor_sum">Run Tor inside the Aether tunnel. Bridge transports that cannot dial through a proxy stay blocked instead of going direct</string>
+    <string name="dohsetup_aether_geph_note">Geph: Direct only — its core has no upstream-proxy setting, so it cannot run over Aether</string>
     <string name="dohsetup_aether_ping_warning">Warning: with a section on, its ping test also goes through Aether and reads higher than the real value — it only shows the config can connect. For the real ping, connect to the config first.</string>
     <string name="cores_required_tag">Required</string>
     <string name="cores_doh_title">DNS-over-HTTPS setup</string>

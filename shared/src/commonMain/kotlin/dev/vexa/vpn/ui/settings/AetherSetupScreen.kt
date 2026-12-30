@@ -125,6 +125,16 @@ fun AetherSetupScreen(
             ) { v -> setAetherSection(AetherRouteTarget.Tor, v) }
         }
         Spacer(Modifier.height(12.dp))
+        // Geph has no Over Aether switch: its core cannot dial
+        // through a proxy, so it is direct only. Say so plainly
+        // instead of offering a switch that cannot work.
+        Text(
+            stringResource(Res.string.dohsetup_aether_geph_note),
+            style = GlassType.footnote().copy(fontWeight = FontWeight.SemiBold),
+            color = Glass.colors.label2,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(8.dp))
         Text(
             stringResource(Res.string.aethersetup_reconnect_hint),
             style = GlassType.footnote().copy(fontWeight = FontWeight.SemiBold),

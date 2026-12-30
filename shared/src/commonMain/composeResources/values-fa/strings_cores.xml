@@ -59,6 +59,7 @@
     <string name="dohsetup_aether_psiphon_sum">اجرای سایفون داخل تونل اثر. وقتی این روشن است، سایفون را روی حالت CDN auto نگذارید</string>
     <string name="dohsetup_aether_tor">تور روی اثر</string>
     <string name="dohsetup_aether_tor_sum">اجرای تور داخل تونل اثر. ترنسپورت‌های بریجی که نمی‌توانند از پروکسی رد شوند مسدود می‌مانند و مستقیم نمی‌روند</string>
+    <string name="dohsetup_aether_geph_note">Geph: فقط مستقیم — هسته‌اش تنظیم upstream-proxy ندارد و روی Aether کار نمی‌کند</string>
     <string name="dohsetup_aether_ping_warning">هشدار: وقتی بخشی روشن باشد، تست پینگش هم از اثر می‌گذرد و عددش از مقدار واقعی بالاتر است؛ فقط نشانه‌ی وصل‌شدن کانفیگ است. برای پینگ واقعی اول به کانفیگ وصل شوید.</string>
     <string name="cores_required_tag">الزامی</string>
     <string name="cores_doh_title">ستاپ DNS روی HTTPS</string>

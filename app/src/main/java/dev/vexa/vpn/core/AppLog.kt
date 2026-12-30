@@ -1,5 +1,6 @@
 package dev.vexa.vpn.core
 
+import dev.vexa.vpn.core.ErrorReport
 import dev.vexa.vpn.platform.InAppLog
 
 object AppLog {
@@ -19,6 +20,14 @@ object AppLog {
     fun println(priority: Int, tag: String, msg: String): Int = emit(priority, tag, msg, null)
 
     private fun emit(priority: Int, tag: String, msg: String, tr: Throwable?): Int {
+        // Scrub BEFORE Logcat: raw core lines can carry hosts, IPs
+        // and credentials; the in-app log scrub alone does not
+        // protect Android's log. Throwables are not passed to
+        // Logcat either (their messages are unscrubbed); the
+        // scrubbed message above is what both logs get.
+        @Suppress("NAME_SHADOWING")
+        val msg = ErrorReport.redact(msg)
+        val tr: Throwable? = null
         val written = when (priority) {
             VERBOSE -> android.util.Log.v(tag, msg, tr)
             DEBUG -> android.util.Log.d(tag, msg, tr)

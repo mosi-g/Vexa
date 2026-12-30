@@ -458,6 +458,9 @@ class SettingsRepository(context: Context) {
             // Amnezia over-Aether section removed in v28: clear
             // any stored flag so it can never chain again.
             remove("aether_route_amnezia")
+            // Geph Over Aether switch removed in 2.0.3 (direct
+            // only, labelled as such): clear any stored flag.
+            remove("aether_route_geph")
             putString("screen_transition", s.screenTransition.name)
             putBoolean("confirm_remove", s.confirmRemove)
             putBoolean("home_after_select", s.homeAfterSelect)
