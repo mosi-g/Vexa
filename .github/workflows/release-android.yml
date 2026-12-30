@@ -27,6 +27,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.v.outputs.name }}
+      notes: ${{ steps.notes.outputs.body }}
     steps:
       # persist-credentials: false keeps the token out of .git/config, where
       # build scripts and fetched engine builds could otherwise read it.
@@ -45,6 +46,22 @@ jobs:
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]] || {
             echo "::error::vexa.versionName '$V' is not a plain version string"; exit 1; }
           echo "name=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Read the release notes
+        id: notes
+        run: |
+          set -e
+          V='${{ steps.v.outputs.name }}'
+          file="docs/release-notes/$V.md"
+          if [ -f "$file" ]; then
+            {
+              echo "body<<RELEASE_NOTES_EOF"
+              cat "$file"
+              echo "RELEASE_NOTES_EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "body=Vexa $V — modular cores downloaded in-app, per-section Over Aether, DNS scanner. Based on [ZedSecure](https://github.com/CluvexStudio/ZedSecure) by CluvexStudio (AGPL-3.0); see README and NOTICE." >> "$GITHUB_OUTPUT"
+          fi
 
       # Only the geo data is bundled in the APK. Every engine core is
       # downloadable from the `cores` release (cores.yml builds each
@@ -174,11 +191,14 @@ jobs:
       - name: Publish to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ needs.build.outputs.notes }}
         run: |
           set -e
           TAG="v$V"
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Vexa $V" \
-              --notes "Vexa $V — modular cores downloaded in-app (no engine core is bundled in the APK; the app downloads them from the \`cores\` release of this repository, each built in CI from its own upstream source), per-section Over Aether (subscriptions/Windscribe/Proton/Firefox/Psiphon/Tor), and a DNS scanner. Uninstall the old Vexa before installing (different signature and data format); if you want your profiles, export a \`.vexa\` backup from the old Vexa Modular app and restore it here. Based on [ZedSecure](https://github.com/CluvexStudio/ZedSecure) by CluvexStudio (AGPL-3.0), with Aether by CluvexStudio and [PattNG](https://github.com/patterniha/PattNG); see README and NOTICE for full attribution."
+          [ -n "$NOTES" ] || { echo "::error::release notes are empty"; exit 1; }
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Vexa $V" --notes "$NOTES"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Vexa $V" --notes "$NOTES"
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/* --clobber
