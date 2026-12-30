@@ -44,6 +44,55 @@ their servers as subscriptions automatically, engines can be chained through
 each other (including over Aether/WARP), and one tap tests every server and
 moves the connection to the fastest one.
 
+## Screenshots
+
+| Connected (Psiphon over Aether) | Accounts | Tunnels |
+|---|---|---|
+| ![Connected](docs/screenshots/connected.jpg) | ![Accounts](docs/screenshots/accounts.jpg) | ![Tunnels](docs/screenshots/tunnels.jpg) |
+
+| Cores | Over Aether | Privacy |
+|---|---|---|
+| ![Cores](docs/screenshots/cores.jpg) | ![Over Aether](docs/screenshots/over-aether.jpg) | ![Privacy](docs/screenshots/privacy.jpg) |
+
+![Architecture](docs/screenshots/architecture.jpg)
+
+*Architecture diagram by GitDiagram.*
+
+## Install
+
+1. Download the **arm64** APK from
+   [Releases](https://github.com/mosi-g/Vexa/releases) (Android ARM64 only).
+2. **Uninstall the previous Vexa first** — 2.0.0 has a different signature
+   and data format and does not install over it. Export a `.vexa` backup
+   from the old app first if you want your profiles, then restore it here.
+3. On first run the app sends you to **Settings → Cores**: download the
+   mandatory cores first (**zeptun, Xray, sing-box, hev-socks5-tunnel**,
+   tagged "Required"), then any other core you plan to use. No core is
+   bundled in the APK; a profile whose core is missing fails closed.
+4. If core downloads fail on a filtered network, set up DNS-over-HTTPS at
+   the top of the Cores page — it is used **only** for core downloads and
+   updates and affects nothing else in the app.
+
+## Over Aether
+
+Aether (MASQUE/WireGuard over Cloudflare WARP) can carry other sections
+inside itself, so a filtered line only ever sees Aether. In
+**Settings → Over Aether** each section has its own switch: subscription
+links, Windscribe, Proton, Firefox, Psiphon and Tor. A switched-on section
+fetches and runs its configs inside the Aether tunnel; if the carrier
+cannot come up, the connection **fails closed** instead of leaking direct.
+UDP passes through, so carried WireGuard stays suitable for gaming.
+
+- Only turn a section on if its configs do not work directly.
+- Ping tests for a switched-on section also go through Aether and read
+  higher than the real value — they only prove the config can connect.
+  Connect first for the real ping.
+- With Psiphon over Aether on, do not set Psiphon to CDN auto mode.
+- Tor bridge transports that cannot dial through a proxy stay blocked
+  instead of going direct.
+- Changing a switch applies to the next connection; reconnect to move a
+  live tunnel.
+
 ## Design — Vexa Minimal
 
 - **One design only:** Vexa Minimal, a light, flat interface with no
@@ -72,11 +121,12 @@ Right under the app name at the top of Settings there is one setup group:
   entry whose core is missing opens the Cores page.
 - **DNS-over-HTTPS setup** is for networks where forged DNS answers or
   filtering break downloads. The app resolves the real server address
-  through one of six DNS-over-HTTPS providers (Cloudflare, Google, Quad9,
-  AdGuard, Mullvad, OpenDNS), tests them itself, pins the address it got,
+  through a built-in list of DNS-over-HTTPS providers (Cloudflare, Google,
+  Quad9, AdGuard, Mullvad, OpenDNS and more, including no-SNI direct-IP
+  variants), tests them itself, pins the address it got,
   and still verifies the TLS certificate against the original host name.
   Forged answers (private, loopback or CGNAT addresses) are never pinned.
-  The setup page shows which provider last connected and can test all six.
+  The setup page shows which provider last connected and can test them all.
   One switch controls this path, and it is for core downloads only (on by
   default). Subscription links and account traffic — sign-in, config
   fetches and account creation, including Proton guest accounts — always
@@ -173,6 +223,13 @@ your own account/session on your device.
 
 ## Privacy, backup and permissions
 
+- **No account, no backend of ours, no analytics.** The privacy page
+  (Settings) holds the kill switch (block all traffic if the VPN drops,
+  then reconnect), screenshot blocking in sensitive sections only
+  (account sheets, sign-in, passwords, export/import), a password on the
+  local SOCKS/HTTP proxy, LAN sharing restricted to Wi-Fi/hotspot with a
+  clear "not encrypted" warning, IPv6 and local-DNS toggles and strict
+  route. Defaults are the safe ones.
 - **Backup/export is always encrypted.** Backing up everything or
   exporting settings requires a password (at least 8 characters); the
   file (`.vexa`, Argon2id + AES-256-GCM) never contains plaintext server
@@ -192,6 +249,19 @@ your own account/session on your device.
   shown only in the picker and never leaves the device.
 - **Android builds are ARM64 only** (`arm64-v8a` split); there are no
   `armeabi-v7a`, `x86` or `x86_64` Android APKs.
+
+## Honest limits
+
+- **ARM64 only.** No armeabi-v7a, x86 or x86_64 APKs.
+- Tor, hev-socks5-tunnel and OpenConnect are built from their official
+  upstreams without the old fork patches, so Tor fake-SNI, hev flowCheck
+  and OpenConnect SSO may not work.
+- Real-delay ping sweeps over Aether read inflated compared with the
+  connected ping; use them for ranking/connectivity, not as true latency.
+- sing-box configs using outbound types the official core does not ship
+  (for example Naive) fail closed with a clear message.
+- Manual chains and routing-rule outbounds do not yet pass through the
+  Over Aether section switches.
 
 ## Building
 
