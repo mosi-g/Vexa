@@ -21,6 +21,9 @@ object PrivacyToggles {
 
     fun blockScreenshots(s: AppSettings, v: Boolean) = s.copy(blockScreenshots = v)
 
+    fun blockScreenshotsWholeApp(s: AppSettings, v: Boolean) =
+        s.copy(blockScreenshotsWholeApp = v)
+
     fun localProxyAuth(s: AppSettings, v: Boolean): AppSettings {
         val next = s.copy(localProxyAuth = v)
         return if (v) LocalProxyAuth.withGeneratedCredentials(next) else next

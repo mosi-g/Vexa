@@ -1,3 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Nothing leaves the device through Android backup: server keys,
+     account sessions and settings live only in the encrypted .vexa
+     backup the user exports with a password. allowBackup=false in
+     the manifest already disables this; the explicit excludes keep
+     it true even if that attribute is ever flipped. -->
 <full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
 </full-backup-content>

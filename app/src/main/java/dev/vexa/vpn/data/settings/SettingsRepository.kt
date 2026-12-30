@@ -339,6 +339,7 @@ class SettingsRepository(context: Context) {
 
             killSwitch = prefs.getBoolean("kill_switch", d.killSwitch),
             blockScreenshots = prefs.getBoolean("block_screenshots", d.blockScreenshots),
+            blockScreenshotsWholeApp = prefs.getBoolean("block_screenshots_whole_app", d.blockScreenshotsWholeApp),
 
             glass = prefs.getString("glass_prefs", null)
                 ?.let { runCatching { prefsJson.decodeFromString(GlassPrefs.serializer(), it) }.getOrNull() }
@@ -622,6 +623,7 @@ class SettingsRepository(context: Context) {
 
             putBoolean("kill_switch", s.killSwitch)
             putBoolean("block_screenshots", s.blockScreenshots)
+            putBoolean("block_screenshots_whole_app", s.blockScreenshotsWholeApp)
 
             putString("glass_prefs", prefsJson.encodeToString(GlassPrefs.serializer(), s.glass))
             putBoolean("detect_server_location", s.detectServerLocation)

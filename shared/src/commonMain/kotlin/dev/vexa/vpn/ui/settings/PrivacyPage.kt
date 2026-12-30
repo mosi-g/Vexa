@@ -97,6 +97,13 @@ fun PrivacyPage(
                 onCheckedChange = { v -> onUpdate { PrivacyToggles.blockScreenshots(it, v) } },
             )
             SettingsSwitchRow(
+                title = stringResource(Res.string.screenshot_block_whole_app_title),
+                summary = stringResource(Res.string.screenshot_block_whole_app_sum),
+                checked = settings.blockScreenshotsWholeApp,
+                enabled = settings.blockScreenshots,
+                onCheckedChange = { v -> onUpdate { PrivacyToggles.blockScreenshotsWholeApp(it, v) } },
+            )
+            SettingsSwitchRow(
                 title = stringResource(Res.string.glass_proxy_auth_title),
                 summary = stringResource(Res.string.glass_proxy_auth_sum),
                 checked = settings.localProxyAuth,

@@ -160,22 +160,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    name: Publish cores release (write token, no upstream code)
+  merge:
+    name: Merge cores (repo code, no secrets, read-only token)
     needs: [check, build]
-    # Publish whatever cores built successfully: one core failing
+    # Merge whatever cores built successfully: one core failing
     # upstream must not block the rest, and a core whose rebuild
     # failed keeps its previously published version (the merge step
     # carries unchanged cores over from the previous release).
+    # This job runs repository code, so it gets NO signing secret
+    # and a read-only token; signing/publishing is the next job,
+    # which runs no repository code at all.
     if: >-
       always() && needs.check.outputs.changed == 'true' &&
       needs.build.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      # contents: write publishes the `cores` release;
-      # actions: read lets `gh run download` fetch the artifacts.
-      contents: write
+      contents: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,16 +209,73 @@ jobs:
           bash tools/build-cores.sh --merge parts dist prev
           cat dist/cores-manifest.json
           ls -lh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cores-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Sign + publish cores release (secret, no repo code)
+    needs: merge
+    if: needs.merge.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # contents: write publishes the `cores` release;
+      # actions: read lets `gh run download` fetch the artifact.
+      contents: write
+      actions: read
+    env:
+      # Public half pinned in the app (CoreManifestSignature.kt);
+      # public data, embedded here so this job needs no checkout.
+      PINNED_PUBLIC_KEY_BASE64: "0VMSR9jsjOw299uNJdy6M4GtqpfZjCX500IY5dh+XC8="
+    steps:
+      # Deliberately NO actions/checkout: this job holds the
+      # signing secret and a write token, so it executes only the
+      # inline steps below (openssl + gh), never repository code.
+      - name: Fetch the merged cores artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name cores-dist --dir dist
+          ls -lh dist
+          cat dist/cores-manifest.json
       - name: Sign the cores manifest (Ed25519, secret must match the pinned key)
         env:
           CORES_MANIFEST_SIGNING_KEY: ${{ secrets.CORES_MANIFEST_SIGNING_KEY }}
         run: |
-          set -e
-          # Fails closed (nothing is published) when the secret is
-          # missing, malformed, or not the private half of the public
-          # key pinned in the app. See docs/BUILD.md.
-          bash tools/sign-cores-manifest.sh \
-            dist/cores-manifest.json dist/cores-manifest.json.sig
+          set -euo pipefail
+          # Inline equivalent of tools/sign-cores-manifest.sh (kept
+          # for local use); fail closed on missing/malformed/
+          # mismatched key, self-verify before publishing.
+          [ -n "${CORES_MANIFEST_SIGNING_KEY:-}" ] || {
+            echo "::error::CORES_MANIFEST_SIGNING_KEY secret is not set; refusing to publish unsigned cores."
+            exit 1
+          }
+          tmp=$(mktemp -d); chmod 700 "$tmp"; trap 'rm -rf "$tmp"' EXIT
+          printf '%s\n' "$CORES_MANIFEST_SIGNING_KEY" | sed 's/\\n/\n/g' > "$tmp/key.pem"
+          chmod 600 "$tmp/key.pem"
+          grep -q -- '-----BEGIN PRIVATE KEY-----' "$tmp/key.pem"
+          openssl pkey -in "$tmp/key.pem" -noout
+          openssl pkey -in "$tmp/key.pem" -text -noout | grep -qi 'ED25519'
+          openssl pkey -in "$tmp/key.pem" -pubout -outform DER -out "$tmp/pub.der"
+          actual=$(tail -c 32 "$tmp/pub.der" | openssl base64 -A)
+          [ "$actual" = "$PINNED_PUBLIC_KEY_BASE64" ] || {
+            echo "::error::CORES_MANIFEST_SIGNING_KEY does not match the public key pinned in the app; refusing to sign."
+            exit 1
+          }
+          openssl pkeyutl -sign -rawin -inkey "$tmp/key.pem" \
+            -in dist/cores-manifest.json -out "$tmp/sig.bin"
+          [ "$(wc -c < "$tmp/sig.bin" | tr -d ' ')" = "64" ]
+          openssl pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$tmp/pub.pem" \
+            -sigfile "$tmp/sig.bin" -in dist/cores-manifest.json >/dev/null
+          { openssl base64 -A -in "$tmp/sig.bin"; echo; } \
+            > dist/cores-manifest.json.sig
           ls -lh dist/cores-manifest.json.sig
       - name: Publish the cores release (latest build of each only)
         env:
@@ -234,9 +292,6 @@ jobs:
               --title "Vexa cores (android/arm64-v8a)" \
               --notes "$notes" --latest=false
           fi
-          # Upload the merged set, replacing same-named assets, then
-          # delete stale assets (older versions) that are no longer
-          # in dist/, so the release only carries one build per core.
           gh release upload cores dist/*.zip dist/SHA256SUMS.txt \
             dist/cores-manifest.json dist/cores-manifest.json.sig \
             --repo "$GITHUB_REPOSITORY" --clobber

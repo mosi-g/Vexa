@@ -238,3 +238,41 @@ resulting diff before committing):
 #    artifacts for plugin-portal / JetBrains compose-dev artifacts that
 #    cannot be checksum-verified the same way
 ```
+
+## Release signing-certificate pin
+
+The app can warn when it was signed with an unexpected certificate
+(DeviceIntegrity). The real release fingerprint is not committed
+yet; inject it at build time (comma-separated for rotation):
+
+```sh
+keytool -list -v -keystore release.keystore -alias <alias>   # SHA256 line
+./gradlew :app:assembleRelease \
+  -Pvexa.releaseCertSha256=AA:BB:...   # colons optional
+```
+
+Empty (the default) disables the check; debug builds are never
+flagged. Once the fingerprint is recorded here, bake it into the
+release workflow invocation so every release build carries it.
+
+## SPKI pins
+
+No SPKI pins ship yet (SpkiPins.kt): a pin that was not verified
+against the live service bricks the connection on key rotation.
+To enable for api.github.com / cloudflare-dns.com / dns.google:
+verify primary + backup pins from a trusted network (command in
+SpkiPins.kt), add both with an expiry to SpkiPins.PINS and to a
+`<pin-set>` in network_security_config.xml, and rotate before
+expiry. Never pin user-entered hosts.
+
+## Cores manifest freshness (anti-replay)
+
+build-cores.sh stamps `generatedAt` and `expiresAt`
+(generatedAt + 45 days) into cores-manifest.json. On download the
+app refuses a stale/future/unparseable manifest
+(ManifestFreshness); the cached catalog and installed cores keep
+working, so an expired manifest never bricks an install — run
+the cores workflow (force if needed) to publish a fresh one.
+The publish job that holds CORES_MANIFEST_SIGNING_KEY runs no
+repository code (no checkout; inline openssl + gh only); merging
+runs in a separate read-only, secret-less job.

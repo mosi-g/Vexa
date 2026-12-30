@@ -3,6 +3,7 @@ package dev.vexa.vpn.core
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import dev.vexa.vpn.BuildConfig
 import dev.vexa.vpn.ui.platform.IntegrityWarning
 import java.io.File
 import java.security.MessageDigest
@@ -23,15 +24,16 @@ object DeviceIntegrity {
      * SHA-256 fingerprints (lowercase hex, no colons) of the
      * official Vexa release signing certificate(s).
      *
-     * Empty for now: Vexa's own release/Play certificate is not
-     * recorded anywhere in this repo yet (see the note on
-     * PlayStore.SIGNING_CERT_SHA256, which is the upstream cert
-     * and must NOT be used here, or every real Vexa build would
-     * warn). While this is empty the signature check stays inert
-     * rather than false-alarming; fill it in when the release
-     * cert is pinned and mismatch warnings start working.
+     * Injected at build time from -Pvexa.releaseCertSha256 (see
+     * app/build.gradle.kts and docs/BUILD.md). The real release
+     * fingerprint is not recorded in this repo yet, so release
+     * builds without the property keep the check inert rather
+     * than false-alarming; debug builds are never flagged. Do
+     * NOT use PlayStore.SIGNING_CERT_SHA256 here (that is the
+     * upstream/Play placeholder, not Vexa's release cert).
      */
-    private val EXPECTED_SIGNING_CERT_SHA256: Set<String> = emptySet()
+    private val EXPECTED_SIGNING_CERT_SHA256: Set<String> =
+        CertPinLogic.parsePins(BuildConfig.RELEASE_CERT_SHA256)
 
     private val ROOT_PATHS = listOf(
         "/system/bin/su",
@@ -64,11 +66,12 @@ object DeviceIntegrity {
         return ROOT_PATHS.any { path -> runCatching { File(path).exists() }.getOrDefault(false) }
     }
 
-    private fun signatureMismatch(context: Context): Boolean {
-        if (EXPECTED_SIGNING_CERT_SHA256.isEmpty()) return false
-        val actual = signingCertSha256(context) ?: return false
-        return actual !in EXPECTED_SIGNING_CERT_SHA256
-    }
+    private fun signatureMismatch(context: Context): Boolean =
+        CertPinLogic.isMismatch(
+            pins = EXPECTED_SIGNING_CERT_SHA256,
+            actual = signingCertSha256(context),
+            isDebugBuild = BuildConfig.DEBUG,
+        )
 
     @Suppress("DEPRECATION")
     private fun signingCertSha256(context: Context): String? = runCatching {

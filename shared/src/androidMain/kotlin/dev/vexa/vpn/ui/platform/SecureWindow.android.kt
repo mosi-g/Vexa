@@ -45,6 +45,28 @@ private object SecureWindowHolds {
     }
 }
 
+/** Windows currently holding the whole-app screenshot block. */
+private val wholeAppHolds = WeakHashMap<Window, Boolean>()
+
+/**
+ * Whole-app FLAG_SECURE hold on [window], ref-counted together
+ * with the sensitive-section holds so turning the whole-app
+ * block off never clears a sensitive sheet's protection, and a
+ * sensitive sheet closing never clears the whole-app block.
+ */
+fun setWholeAppScreenshotBlock(window: Window, enabled: Boolean) {
+    synchronized(wholeAppHolds) {
+        val held = wholeAppHolds[window] == true
+        if (enabled && !held) {
+            wholeAppHolds[window] = true
+            SecureWindowHolds.acquire(window)
+        } else if (!enabled && held) {
+            wholeAppHolds.remove(window)
+            SecureWindowHolds.release(window)
+        }
+    }
+}
+
 private fun Context.findActivity(): Activity? {
     var context: Context? = this
     while (context is ContextWrapper) {

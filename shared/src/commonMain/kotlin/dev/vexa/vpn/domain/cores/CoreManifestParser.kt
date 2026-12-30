@@ -108,6 +108,7 @@ object CoreManifestParser {
             schema = schema,
             abi = abi.ifEmpty { expectedAbi },
             generatedAt = root.str("generatedAt")?.trim().orEmpty(),
+            expiresAt = root.str("expiresAt")?.trim().orEmpty(),
             items = parsed,
         )
     }

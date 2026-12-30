@@ -308,6 +308,16 @@ object CoreStore {
             )
             CoreManifestSignature.requireValid(manifestBytes, signatureText)
             val text = manifestBytes.toString(Charsets.UTF_8)
+            // Anti-replay: a validly signed but stale manifest must
+            // not replace the catalog. Cache/installed cores are
+            // untouched either way (see ManifestFreshness).
+            val freshnessManifest =
+                dev.vexa.vpn.domain.cores.CoreManifestParser.parse(text)
+            dev.vexa.vpn.domain.cores.ManifestFreshness.requireFresh(
+                freshnessManifest.generatedAt,
+                freshnessManifest.expiresAt,
+                System.currentTimeMillis(),
+            )
             val parsed = CoreStoreLogic.parseManifest(text)
             check(parsed.isNotEmpty()) { "cores manifest is empty or invalid" }
             synchronized(lock) {

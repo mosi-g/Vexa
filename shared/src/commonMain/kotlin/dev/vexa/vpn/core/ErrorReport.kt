@@ -31,7 +31,7 @@ object ErrorReport {
     private val credentialUrl = Regex("""(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@""")
     private val bearer = Regex("""(?i)\bBearer\s+\S+""")
     private val secretPair = Regex(
-        """(?i)("?(?:password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|public[_-]?key|uuid|psk|auth|credential|session|cookie)"?\s*[:=]\s*"?)[^"\s,}\]]+""",
+        """(?i)("?(?:password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|public[_-]?key|uuid|psk|pre[_-]?shared[_-]?key|android[_-]?id|auth|credential|session|cookie)"?\s*[:=]\s*"?)[^"\s,}\]]+""",
     )
     private val uuid = Regex(
         """(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b""",

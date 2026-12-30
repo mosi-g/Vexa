@@ -31,7 +31,9 @@ object VexaBackup {
     const val EXTENSION = ".vexa"
     const val FILE_NAME = "vexa-backup$EXTENSION"
     const val SETTINGS_FILE_NAME = "vexa-settings$EXTENSION"
-    const val MIN_PASSWORD_LENGTH = 8
+    // New backups only: restore accepts any password length, so
+    // backups sealed under the old 8-character minimum still open.
+    const val MIN_PASSWORD_LENGTH = 12
 
     enum class Failure { PasswordTooShort, PasswordRequired, WrongPassword, Corrupt, NotEncryptedBackup }
 

@@ -1038,6 +1038,7 @@
     <string name="update_action_later">Later</string>
     <string name="update_downloading">Downloading %1$s</string>
     <string name="update_verifying">Checking the download…</string>
+    <string name="update_digest_missing">This release has no checksum for the APK, so the direct download is blocked. You can still download it manually from the release page.</string>
     <string name="update_failed">The update could not be installed. You can download it from the release page instead.</string>
     <string name="update_open_page">Open the download page</string>
     <string name="update_check_title">Check for updates</string>
@@ -1228,6 +1229,8 @@
     <string name="privacy_read_full">Read the full policy</string>
     <string name="privacy_read_full_sub">Opens in your browser</string>
     <string name="screenshot_block_title">Block screenshots</string>
+    <string name="screenshot_block_whole_app_title">Block screenshots in the whole app</string>
+    <string name="screenshot_block_whole_app_sum">Screenshots and screen recording are blocked on every screen, not only sensitive sections. Turn this off to capture normal screens; sensitive sections stay blocked.</string>
     <string name="screenshot_block_sum">Screenshots and screen recording are blocked only in sensitive sections (account sheets, sign-in, passwords, export and import) so credentials do not leak. Normal screens can still be captured. Turn this off to allow screenshots everywhere.</string>
     <string name="integrity_warning_title">Device security warning</string>
     <string name="integrity_rooted_body">This device looks rooted. Other apps may be able to reach Vexa\'s data. Vexa still works, but nothing can be guaranteed.</string>
@@ -2222,12 +2225,12 @@
     <string name="auto_geolocation_title">Automatic geolocation</string>
     <string name="auto_geolocation_sum">On: your home country is read offline from the mobile network or SIM for the map (no request is sent, no city is stored), the region is guessed during setup, and the exit location is looked up automatically while connected. Off: none of these happen, server-country lookups stop too, and the remembered home country is forgotten. You can still refresh the map manually.</string>
     <string name="backup_password_title">Set a backup password</string>
-    <string name="backup_password_body">The backup is encrypted with this password (at least 8 characters). It holds your server keys and passwords, so unencrypted export is not offered. Without the password the backup cannot be restored — there is no recovery.</string>
+    <string name="backup_password_body">The backup is encrypted with this password (at least 12 characters). It holds your server keys and passwords, so unencrypted export is not offered. Without the password the backup cannot be restored — there is no recovery.</string>
     <string name="backup_password_enter_title">Enter the backup password</string>
     <string name="backup_password_enter_body">This backup is encrypted. Enter its password to restore it. Nothing on this device changes until the file is decrypted and checked.</string>
     <string name="backup_password_label">Password</string>
     <string name="backup_password_confirm_label">Repeat password</string>
-    <string name="backup_password_too_short">Use at least 8 characters.</string>
+    <string name="backup_password_too_short">Use at least 12 characters.</string>
     <string name="backup_password_mismatch">The passwords do not match.</string>
     <string name="backup_password_export">Encrypt and export</string>
     <string name="backup_password_restore">Decrypt and restore</string>

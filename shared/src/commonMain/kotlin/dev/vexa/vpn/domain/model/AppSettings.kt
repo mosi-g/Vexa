@@ -512,6 +512,11 @@ data class AppSettings(
     // from Settings > Privacy.
     val blockScreenshots: Boolean = true,
 
+    // Whole-app screenshot blocking (FLAG_SECURE on every screen),
+    // on top of the selective sensitive-section blocking above.
+    // Default ON; only takes effect while blockScreenshots is on.
+    val blockScreenshotsWholeApp: Boolean = true,
+
     val torBridgesMode: String = "none",
 
     val torBridgeTransport: String = "obfs4",

@@ -137,6 +137,8 @@ data class CoreManifest(
     /** ABI the payloads are built for; this app is ARM64-only. */
     val abi: String = ABI_ARM64,
     val generatedAt: String = "",
+    /** Anti-replay expiry (generatedAt + 45 days); "" on old manifests. */
+    val expiresAt: String = "",
     val items: List<CoreCatalogItem> = emptyList(),
 ) {
     fun item(id: String): CoreCatalogItem? =

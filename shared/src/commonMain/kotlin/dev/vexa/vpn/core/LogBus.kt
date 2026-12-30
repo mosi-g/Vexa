@@ -87,6 +87,12 @@ object LogBus {
 
     fun add(newEntries: List<LogEntry>) {
         if (newEntries.isEmpty()) return
+        // Scrub on save, not only on export: stored entries never
+        // hold credentials, share links, IPs or hostnames, so the
+        // in-app log, snapshots and error reports all start from
+        // already-redacted text (same rules as ErrorReport).
+        val scrubbed = newEntries.map { it.copy(text = ErrorReport.redact(clean(it.text))) }
+        @Suppress("NAME_SHADOWING") val newEntries = scrubbed
         guard.locked {
             if (watchers > 0) {
                 flushLocked()

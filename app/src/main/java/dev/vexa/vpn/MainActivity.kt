@@ -323,6 +323,11 @@ class MainActivity : ComponentActivity() {
         // stay screenshot-able.
         dev.vexa.vpn.ui.platform.ScreenshotGuard.enabled =
             repo.settings.value.blockScreenshots
+        dev.vexa.vpn.ui.platform.setWholeAppScreenshotBlock(
+            window,
+            repo.settings.value.blockScreenshots &&
+                repo.settings.value.blockScreenshotsWholeApp,
+        )
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         setContent {
@@ -330,6 +335,15 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(settings.blockScreenshots) {
                 dev.vexa.vpn.ui.platform.ScreenshotGuard.enabled =
                     settings.blockScreenshots
+            }
+            androidx.compose.runtime.LaunchedEffect(
+                settings.blockScreenshots,
+                settings.blockScreenshotsWholeApp,
+            ) {
+                dev.vexa.vpn.ui.platform.setWholeAppScreenshotBlock(
+                    window,
+                    settings.blockScreenshots && settings.blockScreenshotsWholeApp,
+                )
             }
             val dark = when (settings.themeMode) {
                 ThemeMode.System -> isSystemInDarkTheme()

@@ -28,6 +28,13 @@
   by this config; user http:// proxy/server endpoints inside a
   tunnel config are unaffected.
 
+  SPKI pins: none shipped yet. Pin values must be verified
+  against the live service (primary + backup pin, with expiry)
+  before a <pin-set> is added here; see SpkiPins.kt and
+  docs/BUILD.md ("SPKI pins"). An unverified pin would brick
+  the update check / DoH on key rotation, so this stays empty
+  until the maintainer records verified pins.
+
   Trust anchors: system CAs only (the platform default for
   targetSdk >= 24, stated explicitly so it cannot drift).
 -->

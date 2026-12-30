@@ -48,6 +48,15 @@ class LogBusTest {
     }
 
     @Test
+    fun storedLinesAreScrubbedOnSave() {
+        LogBus.append("I/App: connect vless://uuid@host.example.com:443 password=hunter2 ip 203.0.113.7")
+        val stored = LogBus.recent(10).single()
+        assertTrue("hunter2" !in stored)
+        assertTrue("203.0.113.7" !in stored)
+        assertTrue("host.example.com" !in stored)
+    }
+
+    @Test
     fun clearDropsBufferedLinesToo() {
         LogBus.append("I/App: gone")
         LogBus.clear()

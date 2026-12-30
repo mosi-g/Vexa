@@ -70,8 +70,23 @@ android {
         debug {
             isDebuggable = true
             applicationIdSuffix = ".debug"
+            // Debug builds are never cert-pinned (ephemeral/stable
+            // debug keys differ from the release cert by design).
+            buildConfigField("String", "RELEASE_CERT_SHA256", "\"\"")
         }
         release {
+            // Release signing-cert pin, injected at build time:
+            //   -Pvexa.releaseCertSha256=<hex>[,<hex>...]
+            // (SHA-256 of the release signing certificate, colons
+            // optional). Empty = pin check disabled. The real
+            // fingerprint is deliberately not committed until the
+            // maintainer records it; see docs/BUILD.md.
+            val certPins = providers.gradleProperty("vexa.releaseCertSha256")
+                .orNull.orEmpty()
+            buildConfigField(
+                "String", "RELEASE_CERT_SHA256",
+                "\"" + certPins.replace("\\", "").replace("\"", "") + "\"",
+            )
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

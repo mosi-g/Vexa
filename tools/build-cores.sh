@@ -931,10 +931,14 @@ for line in open(entries):
         "files": files.split(",") if files else [],
         "sourceUrl": source, "sourceRef": ref,
     })
+now = datetime.datetime.now(datetime.timezone.utc)
 manifest = {
     "schema": 1,
     "abi": abi,
-    "generatedAt": datetime.datetime.now(datetime.timezone.utc)
+    "generatedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    # Anti-replay expiry; the app refuses a downloaded manifest
+    # past this (weekly workflow republishes well before it).
+    "expiresAt": (now + datetime.timedelta(days=45))
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
     "items": cores,
 }
@@ -1101,9 +1105,11 @@ if existing and os.path.isfile(os.path.join(existing, "cores-manifest.json")):
               file=sys.stderr)
 order = "xray singbox psiphon tor geph lantern aether dnstt cottendns masterdns rakhsh openconnect hev zeptun".split()
 cores.sort(key=lambda c: order.index(c["id"]) if c["id"] in order else 99)
+now = datetime.datetime.now(datetime.timezone.utc)
 manifest = {
     "schema": 1, "abi": abi,
-    "generatedAt": datetime.datetime.now(datetime.timezone.utc)
+    "generatedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "expiresAt": (now + datetime.timedelta(days=45))
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
     "items": cores,
 }

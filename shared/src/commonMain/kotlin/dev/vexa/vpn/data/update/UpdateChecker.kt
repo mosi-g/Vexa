@@ -40,7 +40,38 @@ data class UpdateInfo(
     val releaseNotes: String,
     val downloadUrl: String? = null,
     val assets: Map<String, String> = emptyMap(),
+    /** SHA-256 (lowercase hex) of the chosen APK asset, from the
+     *  GitHub release asset digest. Null when no APK was chosen. */
+    val apkSha256: String? = null,
+    /** True when an APK asset exists but carries no usable digest:
+     *  the direct download is withheld (fail closed) and only the
+     *  release page is offered. Manual download/install from the
+     *  release page is unaffected. */
+    val apkDigestMissing: Boolean = false,
 )
+
+/**
+ * Verification gate for a downloaded update APK. Any in-app
+ * installer must compare the downloaded file's SHA-256 with
+ * [UpdateInfo.apkSha256] through here and refuse on mismatch or
+ * on a missing digest; there is no "install anyway" path.
+ */
+object UpdateVerification {
+    private val HEX_64 = Regex("[0-9a-f]{64}")
+
+    /** Normalises a GitHub asset digest ("sha256:<hex>") or null. */
+    fun parseDigest(digest: String?): String? {
+        val hex = digest?.trim()?.lowercase()
+            ?.removePrefix("sha256:") ?: return null
+        return hex.takeIf { HEX_64.matches(it) }
+    }
+
+    fun verify(expectedSha256: String?, actualSha256Hex: String?): Boolean {
+        val expected = parseDigest(expectedSha256) ?: return false
+        val actual = actualSha256Hex?.trim()?.lowercase() ?: return false
+        return HEX_64.matches(actual) && actual == expected
+    }
+}
 
 object UpdateChecker {
     private const val BROWSER_UA =
@@ -103,23 +134,42 @@ object UpdateChecker {
         fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
         val tag = root.text("tag_name") ?: return null
         val version = Regex("""\d+(?:\.\d+)+""").find(tag)?.value ?: return null
-        val assets = (root["assets"] as? JsonArray).orEmpty().mapNotNull { element ->
-            val asset = element as? JsonObject ?: return@mapNotNull null
+        val assetObjects = (root["assets"] as? JsonArray).orEmpty()
+            .mapNotNull { it as? JsonObject }
+        val assets = assetObjects.mapNotNull { asset ->
             val name = asset.text("name") ?: return@mapNotNull null
             val url = asset.text("browser_download_url") ?: return@mapNotNull null
             name to url
         }.toMap()
-        val apk = if (abis.isEmpty()) null else {
+        val digests = assetObjects.mapNotNull { asset ->
+            val name = asset.text("name") ?: return@mapNotNull null
+            val digest = UpdateVerification.parseDigest(asset.text("digest"))
+                ?: return@mapNotNull null
+            name to digest
+        }.toMap()
+        val apkName = if (abis.isEmpty()) null else {
             (abis.flatMap { abi ->
                 listOf("Vexa-$version-$abi.apk")
             } + listOf("Vexa-$version-universal.apk"))
-                .firstNotNullOfOrNull { assets[it] }
+                .firstOrNull { assets.containsKey(it) }
         }
+        val apkSha256 = apkName?.let { digests[it] }
+        // Fail closed: an APK asset without a digest is never
+        // offered as a direct download; the release page (manual
+        // download/install) remains available.
+        val digestMissing = apkName != null && apkSha256 == null
         return UpdateInfo(
             versionName = version,
             releaseNotes = releaseNotesFrom(root.text("body").orEmpty()),
-            downloadUrl = apk ?: root.text("html_url") ?: GitHubReleases.LATEST_URL,
+            downloadUrl = if (digestMissing) {
+                root.text("html_url") ?: GitHubReleases.LATEST_URL
+            } else {
+                apkName?.let { assets[it] }
+                    ?: root.text("html_url") ?: GitHubReleases.LATEST_URL
+            },
             assets = assets,
+            apkSha256 = apkSha256,
+            apkDigestMissing = digestMissing,
         )
     }
 

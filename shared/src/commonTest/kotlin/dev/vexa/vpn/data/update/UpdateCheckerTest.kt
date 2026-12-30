@@ -23,8 +23,9 @@ class UpdateCheckerTest {
     }
 
     private fun releaseJson(tag: String, assets: List<Pair<String, String>>): String {
+        val digest = "sha256:" + "a".repeat(64)
         val assetJson = assets.joinToString(",") { (name, url) ->
-            """{"name":"$name","browser_download_url":"$url"}"""
+            """{"name":"$name","browser_download_url":"$url","digest":"$digest"}"""
         }
         return """
             {
@@ -76,6 +77,36 @@ class UpdateCheckerTest {
         )
         assertEquals("1.2.3", info?.versionName)
         assertEquals("https://github.com/mosi-g/Vexa/releases/tag/1.2.3", info?.downloadUrl)
+    }
+
+    @Test
+    fun apkWithoutDigestIsNotOfferedAsDirectDownload() {
+        val body = """
+            {
+              "tag_name": "v1.2.3",
+              "html_url": "https://github.com/mosi-g/Vexa/releases/tag/v1.2.3",
+              "body": "notes",
+              "assets": [
+                {"name":"Vexa-1.2.3-arm64-v8a.apk","browser_download_url":"https://example.com/a.apk"}
+              ]
+            }
+        """.trimIndent()
+        val info = UpdateChecker.parseGitHubRelease(body, listOf("arm64-v8a"))
+        assertEquals(true, info?.apkDigestMissing)
+        assertEquals(null, info?.apkSha256)
+        // Fail closed to the release page, never the unverified APK.
+        assertEquals("https://github.com/mosi-g/Vexa/releases/tag/v1.2.3", info?.downloadUrl)
+    }
+
+    @Test
+    fun updateVerificationGate() {
+        val hex = "a".repeat(64)
+        assertEquals(hex, UpdateVerification.parseDigest("sha256:$hex"))
+        assertEquals(null, UpdateVerification.parseDigest("md5:$hex"))
+        assertEquals(null, UpdateVerification.parseDigest(null))
+        assertTrue(UpdateVerification.verify(hex, hex))
+        assertEquals(false, UpdateVerification.verify(hex, "b".repeat(64)))
+        assertEquals(false, UpdateVerification.verify(null, hex))
     }
 
     @Test

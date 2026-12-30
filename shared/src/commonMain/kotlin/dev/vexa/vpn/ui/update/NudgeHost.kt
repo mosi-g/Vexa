@@ -187,6 +187,14 @@ fun UpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                if (info.apkDigestMissing) {
+                    Spacer(Modifier.padding(top = 12.dp))
+                    Text(
+                        stringResource(Res.string.update_digest_missing),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (failed) {
                     Spacer(Modifier.padding(top = 12.dp))
                     Text(

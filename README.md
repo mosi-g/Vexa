@@ -17,12 +17,13 @@ A multi-engine VPN and proxy client for Android, with engine cores downloaded on
 </p>
 
 
-
-
-https://github.com/user-attachments/assets/35473104-67d2-413c-ac1d-f83cbbef4b3c
-
-<p align=center>How Vexa works, narrated by Pari.</p>
-
+<p align="center">
+  <a href="docs/Vexa-diagram-explainer.mp4">
+    <img src="docs/screenshots/explainer-poster.jpg" width="720" alt="Watch the one-minute Vexa explainer video">
+  </a>
+  <br>
+  <b><a href="docs/Vexa-diagram-explainer.mp4">▶ Watch the one-minute explainer</a></b> — how Vexa works, narrated by Pari.
+</p>
 
 ---
 
@@ -174,7 +175,7 @@ geo files already on the device stay in use.
 <summary><b>Permissions and backup details</b></summary>
 
 - **Backup/export is always encrypted.** Backing up everything or
-  exporting settings requires a password (at least 8 characters); the
+  exporting settings requires a password (at least 12 characters); the
   file (`.vexa`, Argon2id + AES-256-GCM) never contains plaintext server
   keys or passwords, and there is no unencrypted export. Restoring
   decrypts and validates the file before applying anything, so a wrong

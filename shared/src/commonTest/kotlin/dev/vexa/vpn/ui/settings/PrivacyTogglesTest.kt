@@ -13,6 +13,7 @@ class PrivacyTogglesTest {
     fun secureDefaultsUnchanged() {
         assertTrue(base.killSwitch)
         assertTrue(base.blockScreenshots)
+        assertTrue(base.blockScreenshotsWholeApp)
         assertTrue(base.localProxyAuth)
         assertTrue(base.lanShareAuth)
         assertFalse(base.proxySharing)
@@ -25,6 +26,9 @@ class PrivacyTogglesTest {
     fun eachToggleWritesItsOwnFieldOnly() {
         assertFalse(PrivacyToggles.killSwitch(base, false).killSwitch)
         assertFalse(PrivacyToggles.blockScreenshots(base, false).blockScreenshots)
+        assertFalse(PrivacyToggles.blockScreenshotsWholeApp(base, false).blockScreenshotsWholeApp)
+        // Whole-app toggle never touches the selective one.
+        assertTrue(PrivacyToggles.blockScreenshotsWholeApp(base, false).blockScreenshots)
         assertTrue(PrivacyToggles.enableIpv6(base, true).enableIpv6)
         assertFalse(PrivacyToggles.localDns(base, false).localDnsEnabled)
         assertFalse(PrivacyToggles.strictRoute(base, false).singBoxStrictRoute)

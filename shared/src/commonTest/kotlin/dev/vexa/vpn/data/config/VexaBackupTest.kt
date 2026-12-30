@@ -56,6 +56,18 @@ class VexaBackupTest {
     }
 
     @Test
+    fun newBackupNeedsTwelveButOldEightCharBackupStillRestores() {
+        // 11 characters was acceptable under the old minimum; new
+        // backups refuse it.
+        assertFalse(VexaBackup.isPasswordAcceptable("elevenchars"))
+        assertTrue(VexaBackup.isPasswordAcceptable("twelvechars!"))
+        // A backup sealed when 8 was the minimum still restores:
+        // restore never applies the new-backup minimum.
+        val old = "VEXA1".encodeToByteArray() + legacyZsx("eight888")
+        assertEquals(payload, VexaBackup.open(old, "eight888"))
+    }
+
+    @Test
     fun wrongPasswordFailsSafely() {
         val sealed = VexaBackup.seal(payload, "correct horse battery")
         val e = assertFailsWith<VexaBackup.VexaBackupException> {

@@ -1016,6 +1016,7 @@
     <string name="update_action_later">بعداً</string>
     <string name="update_downloading">در حال دانلود %1$s</string>
     <string name="update_verifying">در حال بررسی فایل دانلودشده…</string>
+    <string name="update_digest_missing">این انتشار برای APK چک‌سام ندارد، پس دانلود مستقیم مسدود است. همچنان می‌توانید آن را دستی از صفحهٔ انتشار دانلود کنید.</string>
     <string name="update_failed">نصب به‌روزرسانی انجام نشد. می‌توانید آن را از صفحهٔ انتشار دانلود کنید.</string>
     <string name="update_open_page">باز کردن صفحهٔ دانلود</string>
     <string name="update_check_title">بررسی به‌روزرسانی</string>
@@ -1206,6 +1207,8 @@
     <string name="privacy_read_full">خواندن متن کامل</string>
     <string name="privacy_read_full_sub">در مرورگر باز می‌شود</string>
     <string name="screenshot_block_title">مسدود کردن اسکرین‌شات</string>
+    <string name="screenshot_block_whole_app_title">مسدود کردن اسکرین‌شات در کل اپ</string>
+    <string name="screenshot_block_whole_app_sum">اسکرین‌شات و ضبط صفحه در همه صفحه‌ها مسدود است، نه فقط بخش‌های حساس. برای گرفتن اسکرین‌شات از صفحه‌های عادی خاموشش کن؛ بخش‌های حساس همچنان مسدود می‌مانند.</string>
     <string name="screenshot_block_sum">اسکرین‌شات و ضبط صفحه فقط در بخش‌های حساس (شیت‌های حساب، ورود، رمزها، خروجی و ورودی) مسدود است تا اطلاعات محرمانه لو نرود. از صفحه‌های عادی همچنان می‌شود اسکرین‌شات گرفت. برای اجازه دادن در همه‌جا، خاموشش کن.</string>
     <string name="integrity_warning_title">هشدار امنیتی دستگاه</string>
     <string name="integrity_rooted_body">این دستگاه روت‌شده به نظر می‌رسد. اپ‌های دیگر ممکن است به داده‌های Vexa دسترسی داشته باشند. Vexa همچنان کار می‌کند، اما تضمینی نیست.</string>
@@ -2200,12 +2203,12 @@
     <string name="auto_geolocation_title">مکان‌یابی خودکار</string>
     <string name="auto_geolocation_sum">روشن: کشور مبدأ برای نقشه به‌صورت آفلاین از شبکهٔ موبایل یا سیم‌کارت خوانده می‌شود (درخواستی ارسال نمی‌شود و شهری ذخیره نمی‌شود)، هنگام راه‌اندازی منطقه حدس زده می‌شود و هنگام اتصال، موقعیت خروجی به‌صورت خودکار پیدا می‌شود. خاموش: هیچ‌کدام انجام نمی‌شود، جستجوی کشور سرورها هم متوقف می‌شود و کشور مبدأ ذخیره‌شده فراموش می‌شود. هنوز می‌توانید نقشه را دستی تازه کنید.</string>
     <string name="backup_password_title">برای پشتیبان رمز بگذارید</string>
-    <string name="backup_password_body">پشتیبان با این رمز (دست‌کم ۸ نویسه) رمزنگاری می‌شود. کلیدها و رمزهای سرورهایتان در آن است، پس خروجی بدون رمز ارائه نمی‌شود. بدون رمز، پشتیبان بازگردانی نمی‌شود و راه بازیابی وجود ندارد.</string>
+    <string name="backup_password_body">پشتیبان با این رمز (دست‌کم ۱۲ نویسه) رمزنگاری می‌شود. کلیدها و رمزهای سرورهایتان در آن است، پس خروجی بدون رمز ارائه نمی‌شود. بدون رمز، پشتیبان بازگردانی نمی‌شود و راه بازیابی وجود ندارد.</string>
     <string name="backup_password_enter_title">رمز پشتیبان را وارد کنید</string>
     <string name="backup_password_enter_body">این پشتیبان رمزنگاری شده است. برای بازگردانی، رمزش را وارد کنید. تا وقتی فایل رمزگشایی و بررسی نشود، چیزی در این دستگاه تغییر نمی‌کند.</string>
     <string name="backup_password_label">رمز عبور</string>
     <string name="backup_password_confirm_label">تکرار رمز عبور</string>
-    <string name="backup_password_too_short">دست‌کم ۸ نویسه استفاده کنید.</string>
+    <string name="backup_password_too_short">دست‌کم ۱۲ نویسه استفاده کنید.</string>
     <string name="backup_password_mismatch">رمزها با هم یکی نیستند.</string>
     <string name="backup_password_export">رمزنگاری و خروجی</string>
     <string name="backup_password_restore">رمزگشایی و بازگردانی</string>
