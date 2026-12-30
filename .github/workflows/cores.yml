@@ -277,6 +277,47 @@ jobs:
           { openssl base64 -A -in "$tmp/sig.bin"; echo; } \
             > dist/cores-manifest.json.sig
           ls -lh dist/cores-manifest.json.sig
+      - name: Generate cores SBOM (provenance from the signed manifest)
+        run: |
+          set -e
+          python3 - <<'PYEOF'
+          import json
+          m = json.load(open("dist/cores-manifest.json"))
+          sbom = {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "metadata": {
+                  "component": {"type": "application", "name": "Vexa cores",
+                                "bom-ref": "vexa-cores"},
+                  "properties": [
+                      {"name": "vexa:manifestGeneratedAt",
+                       "value": m.get("generatedAt", "")},
+                      {"name": "vexa:abi", "value": m.get("abi", "")},
+                  ],
+              },
+              "components": [
+                  {
+                      "type": "library",
+                      "name": c.get("id", ""),
+                      "version": c.get("version", ""),
+                      "bom-ref": "core:" + c.get("id", ""),
+                      "hashes": [{"alg": "SHA-256", "content": c.get("sha256", "")}],
+                      "externalReferences": [
+                          {"type": "vcs", "url": c.get("sourceUrl", "")},
+                          {"type": "distribution", "url": c.get("asset", "")},
+                      ],
+                      "properties": [
+                          {"name": "vexa:sourceRef", "value": c.get("sourceRef", "")},
+                          {"name": "vexa:sizeBytes",
+                           "value": str(c.get("sizeBytes", ""))},
+                      ],
+                  }
+                  for c in m.get("cores", [])
+              ],
+          }
+          json.dump(sbom, open("dist/cores-sbom.json", "w"), indent=2)
+          print("SBOM components:", len(sbom["components"]))
+          PYEOF
       - name: Publish the cores release (latest build of each only)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -294,6 +335,7 @@ jobs:
           fi
           gh release upload cores dist/*.zip dist/SHA256SUMS.txt \
             dist/cores-manifest.json dist/cores-manifest.json.sig \
+            dist/cores-sbom.json \
             --repo "$GITHUB_REPOSITORY" --clobber
           keep=$(cd dist && ls)
           gh release view cores --repo "$GITHUB_REPOSITORY" \
