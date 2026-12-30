@@ -17,13 +17,12 @@ A multi-engine VPN and proxy client for Android, with engine cores downloaded on
 </p>
 
 
-<p align="center">
-  <a href="docs/Vexa-diagram-explainer.mp4">
-    <img src="docs/screenshots/explainer-poster.jpg" width="720" alt="Watch the one-minute Vexa explainer video">
-  </a>
-  <br>
-  <b><a href="docs/Vexa-diagram-explainer.mp4">▶ Watch the one-minute explainer</a></b> — how Vexa works, narrated by Pari.
-</p>
+
+
+https://github.com/user-attachments/assets/35473104-67d2-413c-ac1d-f83cbbef4b3c
+
+<p align=center>How Vexa works, narrated by Pari.</p>
+
 
 ---
 
