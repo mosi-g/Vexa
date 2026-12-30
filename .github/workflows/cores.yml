@@ -1,0 +1,252 @@
+name: cores-update
+
+# Builds every downloadable core from its own upstream source
+# (tools/build-cores.sh) and publishes them as assets of the `cores`
+# GitHub release -- never inside the APK and never committed into
+# the source tree. The app downloads cores-manifest.json, its detached
+# Ed25519 signature cores-manifest.json.sig, and the core zips from
+# that release; it verifies the manifest signature against the public
+# key pinned in the app (CoreManifestSignature.kt) and each zip's
+# SHA-256 against the manifest before installing. The signing private
+# key exists only as the CORES_MANIFEST_SIGNING_KEY Actions secret
+# (docs/BUILD.md, "Signing the cores manifest"); without it this
+# workflow stops before building or publishing anything, and the app
+# refuses an unsigned manifest (fail closed on both sides).
+# Only the latest build of each core is kept in the release.
+# The repository must be public for the app to download the release
+# assets without authentication.
+#
+# Runs weekly and on demand, incrementally: the check job resolves
+# the latest upstream version of every core and compares it with the
+# manifest of the published `cores` release, and only the cores with
+# a newer version are built and republished -- the rest stay in the
+# release untouched. When nothing is newer, the run ends without
+# building or publishing anything. Use the `force` input to
+# rebuild/republish every core anyway (e.g. the first run). A
+# build-script fix that changes a core's payload bumps RECIPE_REV in
+# tools/build-cores.sh, which changes every version and so rebuilds
+# and republishes automatically without `force`.
+#
+# Least privilege: check/build run repository and upstream build code
+# with a read-only token and never see the signing secret; only the
+# publish job gets contents: write and the secret, and it executes
+# nothing but this repo's merge/sign steps and `gh release` commands
+# that publish the built cores. The signing-key job only tests that
+# the secret is present (no checkout, no repository code) so a missing
+# secret fails the run immediately instead of after hours of builds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild and republish even if no core has a newer version"
+        type: boolean
+        default: false
+  schedule:
+    # Mondays 03:23 UTC (off the hour to dodge the scheduled-job rush).
+    - cron: "23 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cores-update
+  cancel-in-progress: false
+
+jobs:
+  signing-key:
+    name: Require the manifest signing secret
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: CORES_MANIFEST_SIGNING_KEY must be set
+        env:
+          CORES_MANIFEST_SIGNING_KEY: ${{ secrets.CORES_MANIFEST_SIGNING_KEY }}
+        run: |
+          if [ -z "$CORES_MANIFEST_SIGNING_KEY" ]; then
+            echo "::error::CORES_MANIFEST_SIGNING_KEY secret is not set, so cores-manifest.json cannot be signed and this workflow will not build or publish unsigned cores. Add it in GitHub: Settings > Secrets and variables > Actions > New repository secret, name CORES_MANIFEST_SIGNING_KEY, value the Ed25519 private key in PEM form whose public half is pinned in the app (CoreManifestSignature.kt). How to generate/rotate the key pair: docs/BUILD.md (\"Signing the cores manifest\")."
+            exit 1
+          fi
+          echo "manifest signing secret is present (its match with the pinned public key is verified in the publish job before anything is uploaded)"
+
+  check:
+    name: Check for newer upstream core versions
+    needs: signing-key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.cmp.outputs.changed }}
+      cores: ${{ steps.cmp.outputs.cores }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve latest upstream versions and compare with the published manifest
+        id: cmp
+        env:
+          FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          bash tools/build-cores.sh --resolve > resolved.json
+          cat resolved.json
+          # The published manifest lives in the `cores` release, not
+          # in the source tree. Missing release/manifest = first run.
+          mkdir -p prev
+          if gh release download cores --repo "$GITHUB_REPOSITORY" \
+               --pattern cores-manifest.json --dir prev 2>/dev/null; then
+            echo "published cores manifest found in the cores release"
+          else
+            echo "no cores release/manifest yet; building everything"
+          fi
+          if [ "$FORCE" = "true" ]; then
+            echo "force requested; rebuilding every core"
+            cores=$(bash tools/build-cores.sh --list | python3 -c \
+              'import json,sys; print(json.dumps(sys.stdin.read().split()))')
+          else
+            cores=$(bash tools/build-cores.sh --changed \
+                      resolved.json prev/cores-manifest.json)
+          fi
+          echo "cores to build: $cores"
+          echo "cores=$cores" >> "$GITHUB_OUTPUT"
+          if [ "$cores" = "[]" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "all cores are already at their latest upstream version; nothing to build or publish"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build ${{ matrix.core }} (android/arm64-v8a, from upstream source)
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only the cores the check job found a newer upstream
+        # version for (every core under `force`).
+        core: ${{ fromJSON(needs.check.outputs.cores) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build tools the upstream builds need
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            autoconf automake libtool gettext pkg-config \
+            cmake ninja-build python3 unzip xz-utils
+          ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null || \
+            echo "::warning::no preinstalled NDK under ANDROID_HOME; build-cores.sh will fail if it needs one"
+          go version || true
+          cargo --version || true
+      - name: Build ${{ matrix.core }} from its upstream source
+        env:
+          CORES_OUT: ${{ github.workspace }}/dist
+          CORES_WORK: ${{ github.workspace }}/cores-work
+        run: bash tools/build-cores.sh "${{ matrix.core }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-${{ matrix.core }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish cores release (write token, no upstream code)
+    needs: [check, build]
+    # Publish whatever cores built successfully: one core failing
+    # upstream must not block the rest, and a core whose rebuild
+    # failed keeps its previously published version (the merge step
+    # carries unchanged cores over from the previous release).
+    if: >-
+      always() && needs.check.outputs.changed == 'true' &&
+      needs.build.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # contents: write publishes the `cores` release;
+      # actions: read lets `gh run download` fetch the artifacts.
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the per-core artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'core-*' --dir parts
+          find parts -type f | sort
+      - name: Fetch the previously published cores (unchanged ones stay)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p prev
+          if gh release download cores --repo "$GITHUB_REPOSITORY" \
+               --dir prev 2>/dev/null; then
+            echo "previous cores release downloaded"
+          else
+            echo "no previous cores release; publishing from scratch"
+          fi
+          ls -lh prev || true
+      - name: Merge rebuilt cores over the published ones (verifies every zip)
+        run: |
+          set -e
+          bash tools/build-cores.sh --merge parts dist prev
+          cat dist/cores-manifest.json
+          ls -lh dist
+      - name: Sign the cores manifest (Ed25519, secret must match the pinned key)
+        env:
+          CORES_MANIFEST_SIGNING_KEY: ${{ secrets.CORES_MANIFEST_SIGNING_KEY }}
+        run: |
+          set -e
+          # Fails closed (nothing is published) when the secret is
+          # missing, malformed, or not the private half of the public
+          # key pinned in the app. See docs/BUILD.md.
+          bash tools/sign-cores-manifest.sh \
+            dist/cores-manifest.json dist/cores-manifest.json.sig
+          ls -lh dist/cores-manifest.json.sig
+      - name: Publish the cores release (latest build of each only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          notes="Downloadable Vexa cores (android/arm64-v8a), each built in CI from its own upstream source (see tools/build-cores.sh). The app reads cores-manifest.json from this release, verifies its Ed25519 signature (cores-manifest.json.sig) against the public key pinned in the app, and downloads the cores it needs; no core is bundled in the APK and none is committed in the source tree. sha256/sizeBytes of every zip are in the manifest. Based on ZedSecure by CluvexStudio (AGPL-3.0); see README and NOTICE."
+          if gh release view cores --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit cores --repo "$GITHUB_REPOSITORY" \
+              --title "Vexa cores (android/arm64-v8a)" \
+              --notes "$notes"
+          else
+            gh release create cores --repo "$GITHUB_REPOSITORY" \
+              --title "Vexa cores (android/arm64-v8a)" \
+              --notes "$notes" --latest=false
+          fi
+          # Upload the merged set, replacing same-named assets, then
+          # delete stale assets (older versions) that are no longer
+          # in dist/, so the release only carries one build per core.
+          gh release upload cores dist/*.zip dist/SHA256SUMS.txt \
+            dist/cores-manifest.json dist/cores-manifest.json.sig \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          keep=$(cd dist && ls)
+          gh release view cores --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name' | while read -r asset; do
+            if ! printf '%s\n' "$keep" | grep -qx "$asset"; then
+              echo "deleting stale release asset $asset"
+              gh release delete-asset cores "$asset" \
+                --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done
+          gh release view cores --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ssh_tofu_title">Trust this SSH server key?</string>
+    <string name="ssh_tofu_body">First connection to %1$s. The server shows this %2$s key:\n\n%3$s\n\nCompare it with the fingerprint from your server provider or admin. Trust it only if it matches exactly. The accepted key is saved, and the connection is refused if the key ever changes.</string>
+    <string name="ssh_tofu_trust">Trust and connect</string>
+    <string name="ssh_tofu_reject">Do not trust</string>
+    <string name="ssh_key_changed_title">SSH server key changed — connection refused</string>
+    <string name="ssh_key_changed_body">%1$s now shows a different key than the one you trusted, so the connection was refused.\n\nTrusted:\n%2$s\n\nShown now:\n%3$s\n\nIf you did not reinstall or replace this server, someone may be intercepting the connection. Only trust the new key from the server edit screen after checking it with your provider or admin.</string>
+    <string name="ssh_key_changed_dismiss">Understood</string>
+    <string name="ssh_server_key_hint_tofu">Leave empty to confirm the server\'s key fingerprint on the first connection.</string>
+    <string name="ssh_saved_keys_none_tofu">A server\'s key is saved after you confirm it on the first connection</string>
+    <string name="fault_server_key_unconfirmed">Server key not confirmed</string>
+    <string name="fault_server_key_unconfirmed_hint">The SSH server key was not trusted, so the connection was refused. Connect again and confirm the fingerprint only if it matches the one from your provider or admin.</string>
+    <string name="lan_share_warning_title">LAN sharing is not encrypted</string>
+    <string name="lan_share_warning_body">The shared proxy opens only on your Wi-Fi or hotspot interface, never on mobile data or other networks. Even so, traffic between the other device and this phone is sent without encryption: anyone on the same network can see the proxy username and password and any unencrypted traffic. Use it only on a network you trust.</string>
+    <string name="lan_share_no_wifi">No Wi-Fi or hotspot address yet, so LAN sharing stays closed. Join a Wi-Fi network or turn on the hotspot.</string>
+</resources>

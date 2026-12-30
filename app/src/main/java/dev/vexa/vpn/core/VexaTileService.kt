@@ -1,0 +1,167 @@
+package dev.vexa.vpn.core
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import dev.vexa.vpn.R
+import dev.vexa.vpn.core.platform.LocaleManager
+import dev.vexa.vpn.data.settings.SettingsRepository
+import dev.vexa.vpn.domain.model.ConnectionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+
+class VexaTileService : TileService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var watcher: Job? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        val tag = SettingsRepository.readLanguageTag(newBase)
+        super.attachBaseContext(LocaleManager.wrap(newBase, tag))
+    }
+
+    override fun onStartListening() {
+        super.onStartListening()
+
+        runCatching { Ikev2Controller.resync(this) }
+        watcher?.cancel()
+        watcher = scope.launch {
+            VpnManager.status
+                .distinctUntilChangedBy { it.state to it.serverName }
+                .collectLatest { render(it.state, it.serverName) }
+        }
+    }
+
+    override fun onStopListening() {
+        watcher?.cancel()
+        watcher = null
+        super.onStopListening()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onClick() {
+        super.onClick()
+
+        val state = VpnManager.status.value.state
+        if (state.isActive || state.isTransitioning) {
+            runSafely {
+                if (Ikev2Controller.isActive) Ikev2Controller.stop(this) else AndroidVpn.stop(this)
+            }
+        } else {
+            connectOrOpen()
+        }
+    }
+
+    private fun connectOrOpen() {
+        val profile = runCatching {
+            (application as dev.vexa.vpn.VexaApp).container.configRepository.activeProfile()
+        }.getOrNull()
+        val needsConsent = runCatching { android.net.VpnService.prepare(this) != null }.getOrDefault(true)
+        if (profile == null || needsConsent || isLocked) {
+            openAppToConnect()
+            return
+        }
+        // Claim the session before planning: planning can take
+        // tens of seconds, and while the state still read Idle a
+        // second tile tap (or the in-app button) started a second
+        // plan racing this one, and a stop in between was undone
+        // when this plan landed. Connecting makes the next tap a
+        // stop, exactly like the in-app planning press.
+        VpnManager.onStarting(profile.name)
+        val mine = VpnManager.status.value.sessionId
+        scope.launch {
+            // Bounded like the in-app connect path: planning can
+            // do blocking network work that cancellation cannot
+            // interrupt, so abandon the
+            // deferred on timeout instead of hanging the tile.
+            val deferred = async(Dispatchers.IO) {
+                runCatching { StartPlanner(this@VexaTileService).plan(profile) }.getOrNull()
+            }
+            val plan = withTimeoutOrNull(45_000L) { deferred.await() }
+            if (plan == null) deferred.cancel()
+            // Superseded while planning (stopped, or a newer
+            // session claimed the state): this plan must neither
+            // start the VPN nor clear the newer session's state.
+            val status = VpnManager.status.value
+            if (status.sessionId != mine || status.state != ConnectionState.Connecting) {
+                return@launch
+            }
+            val started = plan is StartPlanner.Plan.Start && runCatching {
+                AndroidVpn.start(
+                    this@VexaTileService,
+                    plan.configJson,
+                    plan.remark,
+                    plan.socksPort,
+                    plan.kind,
+                    plan.engine,
+                    proxyOnly = plan.proxyOnly,
+                    chain = plan.chain,
+                )
+            }.isSuccess
+            if (!started) {
+                VpnManager.onDisconnected()
+                openAppToConnect()
+            }
+        }
+    }
+
+    private fun runSafely(block: () -> Unit) {
+        if (isLocked) unlockAndRun { block() } else block()
+    }
+
+    private fun openAppToConnect() {
+        val intent = LocalSecrets.connectIntent(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startActivityAndCollapse(
+                PendingIntent.getActivity(
+                    this,
+                    REQUEST_CONNECT,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        } else {
+            startActivityAndCollapseLegacy(intent)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startActivityAndCollapseLegacy(intent: Intent) = startActivityAndCollapse(intent)
+
+    private fun render(state: ConnectionState, serverName: String?) {
+        val tile = qsTile ?: return
+        tile.state = if (state.isActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.icon = Icon.createWithResource(
+            this,
+            R.drawable.ic_tile_vexa,
+        )
+        tile.label = getString(R.string.app_name)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.subtitle = when {
+                isSecure -> null
+                state.isActive -> serverName
+                else -> getString(R.string.state_idle)
+            }
+        }
+        tile.updateTile()
+    }
+
+    private companion object {
+        const val REQUEST_CONNECT = 4201
+    }
+}
