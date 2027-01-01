@@ -186,16 +186,16 @@ class SocketTokenTest {
             socksPort = 10808,
             options = XrayJsonBuilder.BuildOptions(),
         )
-        assertTrue("\"user\":\"i-token\"" in front)
-        assertTrue("\"pass\":\"s3cret-token\"" in front)
+        assertTrue("\"user\": \"i-token\"" in front)
+        assertTrue("\"pass\": \"s3cret-token\"" in front)
 
         val inner = """{"inbounds":[],"outbounds":[
             {"tag":"proxy","protocol":"vless","settings":{"address":"203.0.113.9","port":443}},
             {"tag":"direct","protocol":"freedom","settings":{}}],
             "routing":{"rules":[]}}"""
         val patched = XrayJsonBuilder.withCarrierProxy(inner, 41008, token)
-        assertTrue("\"user\":\"i-token\"" in patched)
-        assertTrue("\"pass\":\"s3cret-token\"" in patched)
+        assertTrue("\"user\": \"i-token\"" in patched)
+        assertTrue("\"pass\": \"s3cret-token\"" in patched)
     }
 
     @Test

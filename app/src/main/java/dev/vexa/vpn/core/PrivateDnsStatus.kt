@@ -31,18 +31,20 @@ object PrivateDnsStatus {
     }
 
     fun snapshot(context: Context): PrivateDnsGate.Snapshot {
+        // Settings.Global has no public PRIVATE_DNS_* constants;
+        // the underlying setting keys are these literals.
         val mode = PrivateDnsGate.parseMode(
             runCatching {
                 Settings.Global.getString(
                     context.contentResolver,
-                    Settings.Global.PRIVATE_DNS_MODE,
+                    "private_dns_mode",
                 )
             }.getOrNull(),
         )
         val specifier = runCatching {
             Settings.Global.getString(
                 context.contentResolver,
-                Settings.Global.PRIVATE_DNS_SPECIFIER,
+                "private_dns_specifier",
             )
         }.getOrNull()?.takeIf { it.isNotBlank() }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
