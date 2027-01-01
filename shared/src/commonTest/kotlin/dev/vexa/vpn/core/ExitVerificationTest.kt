@@ -73,6 +73,25 @@ class ExitVerificationTest {
     }
 
     @Test
+    fun dnsOnlyVerifiesWhenExitEqualsDirect() {
+        // Standalone DoH profile: direct egress by design, the
+        // one exception to the not-direct check.
+        assertIs<Decision.Verified>(
+            ExitVerification.decide(
+                Expectation(strength = Strength.DnsOnly),
+                direct,
+                ObservedExit(direct, "IR"),
+            ),
+        )
+        // Still fail-closed when the exit cannot be observed.
+        assertIs<Decision.Unverifiable>(
+            ExitVerification.decide(
+                Expectation(strength = Strength.DnsOnly), direct, null,
+            ),
+        )
+    }
+
+    @Test
     fun anyExitVerifiesWhenReachableAndNotDirect() {
         val decision = ExitVerification.decide(
             Expectation(),

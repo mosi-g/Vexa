@@ -24,6 +24,13 @@ package dev.vexa.vpn.core
  *   pre-connect direct IP. Weaker, but still catches a tunnel
  *   that silently carries nothing (freedom/direct outbound,
  *   dead engine behind a live SOCKS port).
+ * - DNS-only DoH profile (the one exception): by design only
+ *   DNS is encrypted and traffic egresses direct, so the exit
+ *   IP equals the direct IP. The check is that an exit is
+ *   reachable through the profile's SOCKS at all (which also
+ *   resolves through its DoH server); equality with direct is
+ *   expected, never a mismatch. This strength is only ever
+ *   assigned to a standalone DoH profile, no other engine.
  *
  * In every case an unobservable exit is a failure, never a pass:
  * announcing Connected on an unverified exit is exactly what this
@@ -31,7 +38,7 @@ package dev.vexa.vpn.core
  */
 object ExitVerification {
 
-    enum class Strength { PinnedCountry, ServerCountry, AnyExit }
+    enum class Strength { PinnedCountry, ServerCountry, AnyExit, DnsOnly }
 
     data class Expectation(
         val countryCode: String? = null,
@@ -117,6 +124,14 @@ object ExitVerification {
         val exitIp = ipOrNull(exit?.ip)
             ?: return Decision.Unverifiable(exit)
         val observed = ObservedExit(exitIp, countryOrNull(exit?.countryCode))
+
+        // DNS-only DoH profile: direct egress is the design, so
+        // an exit equal to the direct IP verifies (reachability
+        // through the SOCKS/DoH path above is the check). Only
+        // this strength gets the exception.
+        if (expectation.strength == Strength.DnsOnly) {
+            return Decision.Verified(observed)
+        }
 
         // Same address as before connecting means the probe did
         // not actually leave through a tunnel exit, whatever

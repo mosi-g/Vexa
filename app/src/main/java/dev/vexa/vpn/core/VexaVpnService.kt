@@ -2083,11 +2083,23 @@ class VexaVpnService : VpnService() {
             (application as dev.vexa.vpn.VexaApp)
                 .container.configRepository.activeProfile()
         }.getOrNull()
-        val serverCountry = profile
-            ?.takeIf {
-                !it.isAutoSelect && !it.isProxyChain && !it.isCrossChain &&
-                    (remark.isBlank() || remark == it.name)
-            }
+        val plainProfile = profile?.takeIf {
+            !it.isAutoSelect && !it.isProxyChain && !it.isCrossChain &&
+                (remark.isBlank() || remark == it.name)
+        }
+        // The one exception: a standalone DoH profile is DNS-only
+        // with direct egress by design, so its exit IP equals the
+        // direct IP and AnyExit would always reject it. Only this
+        // profile type gets the DnsOnly expectation; every other
+        // engine keeps the not-direct check.
+        if (kind == VpnManager.KIND_XRAY &&
+            plainProfile?.dnsTunnelSettings()?.isDohOnly == true
+        ) {
+            return ExitVerification.Expectation(
+                strength = ExitVerification.Strength.DnsOnly,
+            )
+        }
+        val serverCountry = plainProfile
             ?.let { dev.vexa.vpn.domain.config.ProfileCountry.of(it) }
         return ExitVerification.expectationFor(kind, pinned, serverCountry)
     }

@@ -115,7 +115,12 @@ object XrayJsonBuilder {
         "doh.pub" to listOf("1.12.12.12", "120.53.53.53"),
         "dot.pub" to listOf("1.12.12.12", "120.53.53.53"),
         "dns.sb" to listOf("45.11.45.11", "185.222.222.222"),
-    )
+    ) + dev.vexa.vpn.platform.DohLogic.PROVIDERS
+        // Same bootstrap pins as the core-download DoH path
+        // (DohLogic): reaching a DoH provider never depends on
+        // the possibly forged system DNS.
+        .groupBy({ it.host }, { it.bootstrapIps })
+        .mapValues { (_, lists) -> lists.flatten().distinct() }
     private const val TUN_NOISE_PORTS = "135,137-139,5353"
     private val TUN_NOISE_IPS = listOf("224.0.0.0/3", "ff00::/8")
     private val REAL_ANSWER_DOMAINS = listOf("domain:msftconnecttest.com", "domain:msftncsi.com")
@@ -311,17 +316,28 @@ object XrayJsonBuilder {
      * to the chosen DoH server through Xray's DNS module, everything
      * else leaves direct through freedom. No tunnel domain/key and no
      * proxy hop — the profile is only the DoH server.
+     *
+     * The connection to the DoH server uses the same method as
+     * the core-download DoH path (DohLogic/DohPinnedDownloader):
+     * bootstrap addresses are pinned in the DNS hosts table so
+     * reaching the provider never needs the forged system DNS,
+     * and providers whose certificate carries the IP (Cloudflare,
+     * Google) are dialed as an IP literal with no SNI, so SNI
+     * DPI has no DoH host name to reset. The dns() builder adds
+     * the SNI-less providers as parallel fallback servers.
      */
     fun buildDohOnly(
         dohUrl: String,
         socksPort: Int = LocalProxy.SOCKS_PORT,
         options: BuildOptions = BuildOptions(),
     ): String {
-        val url = dohUrl.trim().ifBlank { "https://dns.google/dns-query" }
+        val chosen = dohUrl.trim().ifBlank { "https://dns.google/dns-query" }
+        val url = sniLessDohUrl(chosen) ?: chosen
         val dohOptions = options.copy(
             carrier = false,
             localDns = true,
             fakeDns = false,
+            dohOnly = true,
             dialerSocksPort = null,
             engineFront = null,
             serverDns = emptyList(),
@@ -347,6 +363,44 @@ object XrayJsonBuilder {
             })
         }
     }
+
+    /**
+     * Core-download DoH trick for a chosen profile URL: when the
+     * provider is one whose certificate carries its bootstrap IP
+     * (DohLogic sniLessIpLiteral), dial the IP literal instead of
+     * the host name — no SNI on the wire, no system DNS needed.
+     * The path must match the provider's own, so a filtered
+     * variant (Cloudflare Family/Security) keeps its filtering.
+     * Null when the chosen server has no SNI-less form; it is
+     * then reached by name with its bootstrap IPs pinned in the
+     * DNS hosts table (KNOWN_DNS_HOSTS).
+     */
+    private fun sniLessDohUrl(url: String): String? {
+        val host = dnsServerHost(url) ?: return null
+        val path = "/" + url.substringAfter("://").substringAfter('/', "")
+            .substringBefore('?').trim('/')
+        val provider = dev.vexa.vpn.platform.DohLogic.PROVIDERS.firstOrNull {
+            it.sniLessIpLiteral && it.host == host &&
+                (it.path.trim('/') == path.trim('/') ||
+                    // Google's profile preset uses /dns-query while
+                    // the download path uses /resolve; both are the
+                    // same unfiltered service at 8.8.8.8.
+                    (host == "dns.google" && path.trim('/') == "dns-query"))
+        } ?: return null
+        val ip = provider.bootstrapIps.firstOrNull() ?: return null
+        // Xray speaks RFC 8484 wire format, so Google is dialed
+        // at /dns-query, not the JSON /resolve the core
+        // downloader uses.
+        val wirePath = if (host == "dns.google") "/dns-query" else provider.path
+        return "https://$ip$wirePath"
+    }
+
+    /** SNI-less DoH endpoints raced as fallback for a DoH-only
+     * profile, the same first attempts as core downloads. */
+    private val DOH_ONLY_FALLBACKS = listOf(
+        "https://1.1.1.1/dns-query",
+        "https://8.8.8.8/dns-query",
+    )
 
     const val ENGINE_REMOTE_DNS = "8.8.8.8"
 
@@ -1047,6 +1101,11 @@ object XrayJsonBuilder {
 
         val fakeDns: Boolean = false,
 
+        /** Standalone DoH profile: DNS module uses the
+         * core-download DoH connection method (bootstrap-pinned,
+         * SNI-less where possible, parallel fallback). */
+        val dohOnly: Boolean = false,
+
         val outboundDomainResolve: String = "1",
 
         val resolvedServerHosts: Map<String, List<String>> = emptyMap(),
@@ -1479,9 +1538,29 @@ object XrayJsonBuilder {
                     put("address", options.remoteDns)
                     put("timeoutMs", 15_000)
                     put("serveStale", true)
+                } else if (options.dohOnly) addJsonObject {
+                    // DoH-only profile, core-download method: the
+                    // chosen provider (bootstrap-pinned / SNI-less
+                    // by buildDohOnly) with a generous timeout and
+                    // stale serving, raced in parallel below with
+                    // the SNI-less fallback endpoints.
+                    put("address", options.remoteDns)
+                    put("timeoutMs", 8_000)
+                    put("serveStale", true)
                 } else add(options.remoteDns)
             }
             if (!frontFakeDns) remoteServer()
+            if (options.dohOnly) {
+                DOH_ONLY_FALLBACKS
+                    .filter { it != options.remoteDns }
+                    .forEach { fallback ->
+                        addJsonObject {
+                            put("address", fallback)
+                            put("timeoutMs", 8_000)
+                            put("serveStale", true)
+                        }
+                    }
+            }
             // Parallel fallback DoH for engine fronts without
             // FakeDNS (split routing on real IPs): one slow DoH
             // connection through a DNS tunnel serializes every
@@ -1537,7 +1616,7 @@ object XrayJsonBuilder {
 
         put("tag", TAG_DNS_MODULE)
 
-        if (options.engineFront != null) put("parallelQuery", true)
+        if (options.engineFront != null || options.dohOnly) put("parallelQuery", true)
         put("queryStrategy", if (options.preferIpv6) "UseIP" else "UseIPv4")
     }
 

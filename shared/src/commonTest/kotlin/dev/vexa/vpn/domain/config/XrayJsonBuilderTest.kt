@@ -228,4 +228,22 @@ class XrayJsonBuilderTest {
             (it["detour"] as JsonPrimitive).content == "chain-wg"
         })
     }
+
+    @Test
+    fun dohOnlyUsesCoreDownloadMethod() {
+        // Cloudflare Family: SNI-less IP literal, filtering path
+        // kept, parallel fallback, no DoH host name as server.
+        val family = XrayJsonBuilder.buildDohOnly(
+            "https://family.cloudflare-dns.com/dns-query",
+        )
+        assertTrue(family.contains("https://1.1.1.3/dns-query"), family)
+        assertTrue(family.contains("\"parallelQuery\": true"), family)
+        assertTrue(family.contains("https://8.8.8.8/dns-query"), family)
+        // A provider without an SNI-less form is reached by name
+        // with its bootstrap IPs pinned in the hosts table.
+        val quad9 = XrayJsonBuilder.buildDohOnly("https://dns.quad9.net/dns-query")
+        assertTrue(quad9.contains("https://dns.quad9.net/dns-query"), quad9)
+        assertTrue(quad9.contains("\"dns.quad9.net\""), quad9)
+        assertTrue(quad9.contains("9.9.9.9"), quad9)
+    }
 }
