@@ -126,6 +126,9 @@ fun ServersScreen(
     dnsPoolFullVerification: Boolean = false,
     onDnsPoolChange: ((Boolean, String, Boolean) -> Unit)? = null,
     onOpenCores: () -> Unit = {},
+    // For the RoutePlan row label (direct-rule detection); the
+    // plan itself is the same one connect and ping read.
+    appSettings: dev.vexa.vpn.domain.model.AppSettings? = null,
 ) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
@@ -1149,14 +1152,46 @@ fun ServersScreen(
                     }
                     val subscriptionName = subscriptions.firstOrNull { it.id == profile.subscriptionId }?.name
                     val typeLabel = if (profile.isCustom) stringResource(Res.string.servers_custom_config) else profile.transportLabel
+                    // RoutePlan label: the same decision connect
+                    // and ping read, so a row can never claim
+                    // Direct while the connection rides a carrier
+                    // (or the reverse). An explicit direct rule is
+                    // labeled too: it stays direct even inside a
+                    // carrier, by the user's own rule.
+                    val routePlan = repository.routePlan(profile, appSettings)
+                    val exitHop = routePlan.exitHop
+                    val routeLabel = when {
+                        routePlan.isBlocked ->
+                            stringResource(Res.string.route_blocked)
+                        exitHop?.reason ==
+                            dev.vexa.vpn.domain.model.RoutePlan.Reason.GlobalAutoOverAether ->
+                            stringResource(Res.string.route_global_auto_aether)
+                        exitHop?.reason ==
+                            dev.vexa.vpn.domain.model.RoutePlan.Reason.ExplicitManualChain ->
+                            stringResource(Res.string.route_manual_chain)
+                        exitHop?.reason ==
+                            dev.vexa.vpn.domain.model.RoutePlan.Reason.ExplicitCrossChain ->
+                            stringResource(Res.string.route_cross_chain)
+                        exitHop?.mode ==
+                            dev.vexa.vpn.domain.model.RoutePlan.Mode.Carrier ->
+                            stringResource(
+                                Res.string.route_via_carrier,
+                                exitHop.carrierName.orEmpty(),
+                            )
+                        else -> stringResource(Res.string.route_direct)
+                    } + if (routePlan.directRule) {
+                        " · " + stringResource(Res.string.route_direct_rule)
+                    } else {
+                        ""
+                    }
                     dev.vexa.vpn.ui.glass.GlassServerRow(
                         name = profile.name,
-                        detail = if (groupIndex == 0 && subscriptionName != null) {
+                        detail = (if (groupIndex == 0 && subscriptionName != null) {
                             typeLabel.removeSuffix(" · sing-box") + " · " + subscriptionName +
                                 if (typeLabel.endsWith(" · sing-box")) " · sing-box" else ""
                         } else {
                             typeLabel
-                        },
+                        }) + " · " + routeLabel,
                         country = dev.vexa.vpn.domain.config.ProfileCountry.of(profile),
                         pingMs = profile.lastPingMs,
                         active = profile.id == activeId,

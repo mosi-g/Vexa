@@ -362,4 +362,99 @@ class XrayConfigTransformTest {
         val sidecar = parse(result.sidecars.single().configJson)
         assertEquals("warn", (sidecar["log"] as JsonObject).str("level"))
     }
+
+    // Socket-token phase A: inbounds the transform creates
+    // (probe, sidecar, detour) demand the internal token, and a
+    // loopback inbound carried in without accounts is secured
+    // or refused — never started open.
+
+    @Test
+    fun probeInboundDemandsInternalToken() {
+        val config = """
+            {"outbounds":[{"tag":"proxy","protocol":"vless","settings":{}}]}
+        """.trimIndent()
+        val result = XrayConfigTransform.transform(
+            config, ::allocate, withStatsApi = false, ensureSocksInbound = true,
+        )
+        val probe = parse(result.configJson).objects("inbounds")
+            .first { it.str("tag") == "vexa-probe-in" }
+        val settings = probe["settings"] as JsonObject
+        assertEquals("password", settings.str("auth"))
+        val account = settings.objects("accounts").single()
+        assertEquals(result.internalAuth.user, account.str("user"))
+        assertEquals(result.internalAuth.pass, account.str("pass"))
+    }
+
+    @Test
+    fun carriedLoopbackInboundIsSecuredAndOpenFrontScoped() {
+        val config = """
+            {"inbounds":[
+               {"tag":"socks-in","listen":"127.0.0.1","port":10808,
+                "protocol":"socks","settings":{"auth":"noauth"}},
+               {"tag":"extra","listen":"127.0.0.1","port":41000,
+                "protocol":"socks","settings":{"auth":"noauth"}}],
+             "outbounds":[{"tag":"proxy","protocol":"vless","settings":{}}]}
+        """.trimIndent()
+        val secured = XrayConfigTransform.transform(config, ::allocate)
+        assertFalse("noauth" in secured.configJson)
+        // Deliberate open proxy-only front: only it stays open.
+        val open = XrayConfigTransform.transform(
+            config, ::allocate, openInboundPort = 10808,
+        )
+        val inbounds = parse(open.configJson).objects("inbounds")
+        val front = inbounds.first { it.str("tag") == "socks-in" }
+        assertEquals(
+            "noauth",
+            (front["settings"] as JsonObject).str("auth"),
+        )
+        val extra = inbounds.first { it.str("tag") == "extra" }
+        assertEquals(
+            "password",
+            (extra["settings"] as JsonObject).str("auth"),
+        )
+    }
+
+    @Test
+    fun unsecurableLoopbackInboundFailsClosed() {
+        val config = """
+            {"inbounds":[{"tag":"api-in","listen":"127.0.0.1","port":41001,
+                           "protocol":"dokodemo-door","settings":{}}],
+             "outbounds":[{"tag":"proxy","protocol":"vless","settings":{}}]}
+        """.trimIndent()
+        try {
+            XrayConfigTransform.transform(config, ::allocate)
+            fail("loopback dokodemo-door must not start open")
+        } catch (expected: IllegalArgumentException) {
+            // fail closed
+        }
+    }
+
+    @Test
+    fun sidecarAndDetourDemandInternalToken() {
+        val config = """
+            {"inbounds":[{"tag":"socks-in","listen":"127.0.0.1","port":10808,
+                           "protocol":"socks","settings":{"auth":"password",
+                           "accounts":[{"user":"front","pass":"frontpass"}]}}],
+             "outbounds":[
+               {"tag":"proxy","protocol":"singbox",
+                "settings":{"config":{"outbounds":[
+                    {"type":"vless","tag":"out","server":"203.0.113.9","server_port":443}]},
+                  "use":"out"}},
+               {"tag":"direct","protocol":"freedom","settings":{}}]}
+        """.trimIndent()
+        val result = XrayConfigTransform.transform(config, ::allocate)
+        val sidecar = parse(result.sidecars.single().configJson)
+        val inbound = sidecar.objects("inbounds").single()
+        val user = inbound.objects("users").single()
+        assertEquals(result.internalAuth.user, user.str("username"))
+        assertEquals(result.internalAuth.pass, user.str("password"))
+        // Xray's outbound to the sidecar presents the token.
+        val root = parse(result.configJson)
+        val proxy = root.objects("outbounds").first { it.str("tag") == "proxy" }
+        val settings = proxy["settings"] as JsonObject
+        assertEquals(result.internalAuth.user, settings.str("user"))
+        assertEquals(result.internalAuth.pass, settings.str("pass"))
+        // Front accounts are the service's pair, untouched.
+        assertTrue("frontpass" in result.configJson)
+    }
 }

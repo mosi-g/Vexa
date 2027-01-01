@@ -357,29 +357,38 @@ class SettingsRepository(context: Context) {
 
     /**
      * A proxy password from preferences, opened from its sealed
-     * at-rest form ([AtRestSecret]: Android Keystore `ks1:` on
-     * this platform; the legacy `zsx:` obfuscation where no
-     * platform key exists, i.e. desktop/iOS today -- see
-     * AtRestSecret's doc). A value stored by an older build in
-     * plain text (or legacy form) is migrated on read: it is
-     * rewritten sealed immediately, but only after the sealed
-     * form round-trips to the same password, so migration can
-     * never lose the credential. An unreadable sealed value
-     * (restored prefs from another device, dropped Keystore
-     * key) opens as blank; the proxy-only pair is then
-     * regenerated on next start and the LAN pair on next
-     * sharing enable, instead of silently running open.
+     * at-rest form ([AtRestSecret]: Android Keystore `ks2:` bound
+     * to this settings key). A value stored by an older build in
+     * plain text, `ks1:` or legacy `zsx:` form is migrated on
+     * read: it is rewritten sealed immediately, but only after
+     * the sealed form round-trips to the same password, so
+     * migration can never lose the credential; a seal failure is
+     * reported (SealAlerts + log) and the original value stays
+     * for the next attempt — never a silent weaker rewrite. An
+     * unreadable sealed value (restored prefs from another
+     * device, dropped Keystore key) opens as blank and is
+     * reported; the proxy-only pair is then regenerated on next
+     * start and the LAN pair on next sharing enable, instead of
+     * silently running open.
      */
     private fun readSealedSecret(key: String): String {
         val raw = prefs.getString(key, null) ?: return ""
         if (raw.isEmpty()) return ""
-        val opened = AtRestSecret.open(raw)
-        if (opened.isNotEmpty() && !raw.startsWith(AtRestSecret.PREFIX) &&
-            AtRestSecret.platformBacked
-        ) {
-            val sealed = AtRestSecret.seal(opened)
-            if (sealed.startsWith(AtRestSecret.PREFIX) && AtRestSecret.open(sealed) == opened) {
-                runCatching { prefs.edit().putString(key, sealed).apply() }
+        val context = "settings:$key"
+        val opened = AtRestSecret.open(raw, context)
+        if (opened.isNotEmpty() && !AtRestSecret.isCurrent(raw)) {
+            try {
+                val sealed = AtRestSecret.sealRaw(opened, context)
+                if (!prefs.edit().putString(key, sealed).commit()) {
+                    dev.vexa.vpn.core.AppLog.w(
+                        "SettingsRepository",
+                        "sealed $key verified but prefs write failed; legacy value kept",
+                    )
+                }
+            } catch (e: dev.vexa.vpn.crypto.SealException) {
+                dev.vexa.vpn.core.AppLog.e(
+                    "SettingsRepository", "could not migrate $key to sealed storage", e,
+                )
             }
         }
         return opened
@@ -405,6 +414,23 @@ class SettingsRepository(context: Context) {
     }
 
     private fun persist(s: AppSettings) {
+        // Seal both proxy passwords before touching prefs: if the
+        // Keystore seal fails, nothing is persisted at all (the
+        // previous settings stay intact) and the failure is
+        // surfaced — never a plaintext/obfuscated password write.
+        val sealedSocksPassword: String
+        val sealedLocalProxyPassword: String
+        try {
+            sealedSocksPassword =
+                if (s.socksPassword.isBlank()) "" else AtRestSecret.sealRaw(s.socksPassword, "settings:socks_password")
+            sealedLocalProxyPassword =
+                if (s.localProxyPassword.isBlank()) "" else AtRestSecret.sealRaw(s.localProxyPassword, "settings:local_proxy_password")
+        } catch (e: dev.vexa.vpn.crypto.SealException) {
+            dev.vexa.vpn.core.AppLog.e(
+                "SettingsRepository", "could not seal proxy password; settings not persisted", e,
+            )
+            return
+        }
         prefs.edit().apply {
             putString("theme_mode", s.themeMode.name)
             putBoolean("dynamic_color", s.dynamicColor)
@@ -503,7 +529,7 @@ class SettingsRepository(context: Context) {
             putInt("socks_port", s.socksPort)
             putInt("local_proxy_port", s.localProxyPort)
             putString("socks_username", s.socksUsername)
-            putString("socks_password", AtRestSecret.seal(s.socksPassword))
+            putString("socks_password", sealedSocksPassword)
             putBoolean("lan_share_auth", s.lanShareAuth)
             putBoolean("socks_udp", s.socksEnableUdp)
             putString("remote_dns", s.remoteDns)
@@ -633,7 +659,7 @@ class SettingsRepository(context: Context) {
             putBoolean("auto_geolocation", s.autoGeolocation)
             putBoolean("local_proxy_auth", s.localProxyAuth)
             putString("local_proxy_username", s.localProxyUsername)
-            putString("local_proxy_password", AtRestSecret.seal(s.localProxyPassword))
+            putString("local_proxy_password", sealedLocalProxyPassword)
             putBoolean("reconnect_on_network_change", s.reconnectOnNetworkChange)
         }.apply()
     }

@@ -25,6 +25,20 @@ class CertPinLogicTest {
     }
 
     @Test
+    fun buildTimePinSetMustBePresentAndWellFormed() {
+        // Mirrors the release-packaging gate in app/build.gradle.kts.
+        assertFalse(CertPinLogic.isValidPinSet(null))
+        assertFalse(CertPinLogic.isValidPinSet(""))
+        assertFalse(CertPinLogic.isValidPinSet("  "))
+        assertFalse(CertPinLogic.isValidPinSet("not-a-pin"))
+        assertFalse(CertPinLogic.isValidPinSet("$pin,junk"))
+        assertFalse(CertPinLogic.isValidPinSet("a".repeat(63)))
+        assertTrue(CertPinLogic.isValidPinSet(pin))
+        assertTrue(CertPinLogic.isValidPinSet(pin.chunked(2).joinToString(":").uppercase()))
+        assertTrue(CertPinLogic.isValidPinSet("$pin,$other"))
+    }
+
+    @Test
     fun mismatchOnlyForReleaseWithPin() {
         assertTrue(CertPinLogic.isMismatch(setOf(pin), other, isDebugBuild = false))
         assertFalse(CertPinLogic.isMismatch(setOf(pin), pin, isDebugBuild = false))

@@ -118,11 +118,31 @@ class ConfigRepository(private val store: KeyValueStore) {
     private val subscriptionWrites = Channel<List<Subscription>>(Channel.CONFLATED)
 
     init {
+        // A failed sealed write (Keystore error, write-guarded
+        // unreadable blob) must surface, never vanish: the in-memory
+        // list stays authoritative this run, the previous sealed
+        // value stays on disk, and the next change retries.
         writer.launch {
-            for (snapshot in profileWrites) runCatching { store.putString(KEY_PROFILES, json.encodeToString(snapshot)) }
+            for (snapshot in profileWrites) {
+                runCatching { store.putString(KEY_PROFILES, json.encodeToString(snapshot)) }
+                    .onFailure {
+                        dev.vexa.vpn.crypto.SealAlerts.report(
+                            dev.vexa.vpn.crypto.SealFailureKind.Write, KEY_PROFILES,
+                        )
+                        LogBus.append("E/Servers could not save servers sealed: ${it.message}")
+                    }
+            }
         }
         writer.launch {
-            for (snapshot in subscriptionWrites) runCatching { store.putString(KEY_SUBS, json.encodeToString(snapshot)) }
+            for (snapshot in subscriptionWrites) {
+                runCatching { store.putString(KEY_SUBS, json.encodeToString(snapshot)) }
+                    .onFailure {
+                        dev.vexa.vpn.crypto.SealAlerts.report(
+                            dev.vexa.vpn.crypto.SealFailureKind.Write, KEY_SUBS,
+                        )
+                        LogBus.append("E/Servers could not save subscriptions sealed: ${it.message}")
+                    }
+            }
         }
     }
 
@@ -776,78 +796,334 @@ class ConfigRepository(private val store: KeyValueStore) {
             )
     }
 
-    fun aetherShape(profile: VpnProfile): AetherShape {
-        // Psiphon / Tor over-Aether: the switch lives inside the tunnel
-        // profile itself, so it is wrapped here, internally, and the list
-        // never shows a chain config. Both inners canDialThroughProxy
-        // (Psiphon takes an upstream SOCKS, Tor an upstream proxy) and
-        // Aether canCarryChain, so the planners' cross-chain wrapper runs
-        // them exactly like a hand-built cross-chain.
+    /**
+     * The unified route decision: [plan] is what connect, ping
+     * and the servers UI all read; [shape] is the connect-time
+     * form of the same decision, [error] the exception connect
+     * throws for a Blocked hop. One computation, three readers,
+     * so they cannot disagree.
+     */
+    private data class RouteDecision(
+        val plan: dev.vexa.vpn.domain.model.RoutePlan,
+        val shape: AetherShape,
+        val error: Throwable? = null,
+    )
+
+    private fun directRuleOf(
+        settings: dev.vexa.vpn.domain.model.AppSettings?,
+    ): Boolean = settings?.let {
+        dev.vexa.vpn.domain.config.RoutingMigration.effectiveRulesets(it)
+            .any { rule ->
+                rule.enabled &&
+                    dev.vexa.vpn.domain.config.SplitTunnelGuard
+                        .isExplicitDirect(rule.outboundTag)
+            }
+    } ?: false
+
+    /**
+     * The [dev.vexa.vpn.domain.model.RoutePlan] for [profile]:
+     * each hop Direct / Carrier / Blocked with its reason.
+     * Never throws; a Blocked hop is the fail-closed answer
+     * connect and ping both honour.
+     */
+    fun routePlan(
+        profile: VpnProfile,
+        settings: dev.vexa.vpn.domain.model.AppSettings? = null,
+    ): dev.vexa.vpn.domain.model.RoutePlan =
+        routeDecision(profile, settings).plan
+
+    private fun routeDecision(
+        profile: VpnProfile,
+        settings: dev.vexa.vpn.domain.model.AppSettings? = null,
+    ): RouteDecision {
+        val directRule = directRuleOf(settings)
+        fun hop(
+            p: VpnProfile,
+            mode: dev.vexa.vpn.domain.model.RoutePlan.Mode,
+            reason: dev.vexa.vpn.domain.model.RoutePlan.Reason,
+            carrierName: String? = null,
+        ) = dev.vexa.vpn.domain.model.RoutePlan.Hop(p.id, p.name, mode, reason, carrierName)
+
+        fun blocked(
+            p: VpnProfile,
+            reason: dev.vexa.vpn.domain.model.RoutePlan.Reason,
+            error: Throwable,
+            overAether: Boolean = false,
+        ) = RouteDecision(
+            dev.vexa.vpn.domain.model.RoutePlan(
+                hops = listOf(
+                    hop(p, dev.vexa.vpn.domain.model.RoutePlan.Mode.Blocked, reason),
+                ),
+                directRule = directRule,
+                overAetherSelected = overAether,
+            ),
+            AetherShape.Alone,
+            error,
+        )
+
+        fun chained(
+            inner: VpnProfile,
+            outer: VpnProfile,
+            reason: dev.vexa.vpn.domain.model.RoutePlan.Reason,
+        ) = RouteDecision(
+            dev.vexa.vpn.domain.model.RoutePlan(
+                hops = listOf(
+                    hop(outer, dev.vexa.vpn.domain.model.RoutePlan.Mode.Direct, reason),
+                    hop(
+                        inner,
+                        dev.vexa.vpn.domain.model.RoutePlan.Mode.Carrier,
+                        reason,
+                        carrierName = outer.name,
+                    ),
+                ),
+                directRule = directRule,
+                overAetherSelected = true,
+            ),
+            AetherShape.Chained(inner = inner, outer = outer),
+        )
+
+        // Hand-built cross-chain: outer direct, inner through it.
+        // Section switches do not wrap it; missing/invalid members
+        // block instead of dialing direct.
+        if (profile.isCrossChain) {
+            val (inner, outer) = try {
+                crossChainMembers(profile)
+            } catch (e: ProxyChainMemberMissingException) {
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.MissingMember, e,
+                )
+            } catch (e: CrossChainUnsupportedException) {
+                return blocked(
+                    profile,
+                    if (e.reason == CrossChainUnsupportedException.CARRIER) {
+                        dev.vexa.vpn.domain.model.RoutePlan.Reason.CarrierCannotCarry
+                    } else {
+                        dev.vexa.vpn.domain.model.RoutePlan.Reason.CannotDialThroughCarrier
+                    },
+                    e,
+                )
+            } catch (e: CrossChainUdpUnsupportedException) {
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.UdpUnsupported, e,
+                )
+            } catch (e: ChainValidationException) {
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.InvalidChain, e,
+                )
+            }
+            val reason = dev.vexa.vpn.domain.model.RoutePlan.Reason.ExplicitCrossChain
+            return RouteDecision(
+                dev.vexa.vpn.domain.model.RoutePlan(
+                    hops = listOf(
+                        hop(outer, dev.vexa.vpn.domain.model.RoutePlan.Mode.Direct, reason),
+                        hop(
+                            inner,
+                            dev.vexa.vpn.domain.model.RoutePlan.Mode.Carrier,
+                            reason,
+                            carrierName = outer.name,
+                        ),
+                    ),
+                    directRule = directRule,
+                ),
+                AetherShape.Alone,
+            )
+        }
+
+        // Hand-built proxy chain: first hop direct, each later
+        // hop through the previous one — labeled explicit, so a
+        // section switch never silently wraps (or is mistaken
+        // for wrapping) a manual chain.
+        if (profile.isProxyChain) {
+            val ids = profile.proxyChainSettings().orEmpty()
+            ChainValidation.validateProxyChain(
+                ids, _profiles.value.associateBy { it.id },
+                selfId = profile.id, chainName = profile.name,
+            )?.let { problem ->
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.InvalidChain,
+                    ChainValidationException(problem),
+                )
+            }
+            val members = ids.map { profile(it) }
+            if (members.any { it == null }) {
+                val missing = ids.filter { profile(it) == null }
+                    .map { it.take(8) }
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.MissingMember,
+                    ProxyChainMemberMissingException(missing),
+                )
+            }
+            val reason = dev.vexa.vpn.domain.model.RoutePlan.Reason.ExplicitManualChain
+            val hops = members.filterNotNull().mapIndexed { index, member ->
+                if (index == 0) {
+                    hop(member, dev.vexa.vpn.domain.model.RoutePlan.Mode.Direct, reason)
+                } else {
+                    hop(
+                        member,
+                        dev.vexa.vpn.domain.model.RoutePlan.Mode.Carrier,
+                        reason,
+                        carrierName = members[index - 1]?.name,
+                    )
+                }
+            }
+            return RouteDecision(
+                dev.vexa.vpn.domain.model.RoutePlan(
+                    hops = hops.ifEmpty {
+                        listOf(
+                            hop(
+                                profile,
+                                dev.vexa.vpn.domain.model.RoutePlan.Mode.Blocked,
+                                dev.vexa.vpn.domain.model.RoutePlan.Reason.MissingMember,
+                            ),
+                        )
+                    },
+                    directRule = directRule,
+                ),
+                AetherShape.Alone,
+            )
+        }
+
+        // Psiphon / Tor over-Aether: the switch lives inside the
+        // tunnel profile itself, wrapped here internally; the
+        // list never shows a chain config.
         if (runsOverAether(profile)) {
             val outer = aetherCarrierFor(profile, syntheticId = "over-aether-carrier")
             if (!outer.canCarryChain) {
-                throw CrossChainUnsupportedException(CrossChainUnsupportedException.CARRIER, outer.name)
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.CarrierCannotCarry,
+                    CrossChainUnsupportedException(
+                        CrossChainUnsupportedException.CARRIER, outer.name,
+                    ),
+                    overAether = true,
+                )
             }
             if (!profile.canDialThroughProxy) {
-                throw CrossChainUnsupportedException(CrossChainUnsupportedException.DIALER, profile.name)
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.CannotDialThroughCarrier,
+                    CrossChainUnsupportedException(
+                        CrossChainUnsupportedException.DIALER, profile.name,
+                    ),
+                    overAether = true,
+                )
             }
-            udpMismatch(profile, outer)?.let { throw it }
-            return AetherShape.Chained(inner = profile, outer = outer)
+            udpMismatch(profile, outer)?.let { error ->
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.UdpUnsupported,
+                    error,
+                    overAether = true,
+                )
+            }
+            return chained(
+                profile, outer,
+                dev.vexa.vpn.domain.model.RoutePlan.Reason.OverAetherProfile,
+            )
         }
-        // Windscribe over-Aether: the profile is a single WireGuard link
-        // whose note meta carries mode=aether (see WindscribeMeta). It is
-        // wrapped here, internally, so the list never shows a cross-chain
-        // plus inner/outer profiles. The carrier is the user's existing
-        // Aether profile when there is one, otherwise a synthetic default
-        // Aether profile that is NOT added to the list. Aether's SOCKS
-        // relays UDP (carrierRelaysUdp), so the WireGuard inner dials
-        // through it exactly as the old visible cross-chain did.
+
+        // Windscribe / Proton over-Aether via note meta, wrapped
+        // internally like the tunnel switches above.
         val windscribe = dev.vexa.vpn.domain.config.WindscribeMeta.parse(profile.note)
         val protonOverAether = dev.vexa.vpn.domain.config.ProtonMeta.parse(profile.note)?.second == true
         if (((windscribe != null && windscribe.overAether) || protonOverAether) &&
-            !profile.isAether && !profile.isCrossChain
+            !profile.isAether
         ) {
             val outer = aetherCarrierFor(profile, syntheticId = "windscribe-aether-carrier")
-            return AetherShape.Chained(inner = profile, outer = outer)
+            return chained(
+                profile, outer,
+                dev.vexa.vpn.domain.model.RoutePlan.Reason.OverAetherAccount,
+            )
         }
+
         // Setup-page section switch (OVER AETHER): a profile whose
         // subscription belongs to a section that runs over Aether
         // is chained inside the carrier at connect time, whatever
-        // its stored mode says -- the switch is the user's word
-        // for the whole section (subscriptions, Windscribe,
-        // Proton, Firefox). This is also what makes the switch
-        // real for sections with no per-profile flag (plain
-        // subscription links, Firefox edges). Amnezia has no
-        // section: it is WARP-like itself and runs its own path.
-        // Fail-closed: a profile that cannot dial through a proxy
-        // (Lantern/Geph inside a plain subscription, say) refuses
-        // the connection instead of leaking direct. Hand-built
-        // chains keep their own shape. An auto-select wrapper of
-        // the section DOES chain: its member outbounds are patched
-        // onto the carrier by withCarrierProxy (autoselect members
-        // are independent roots), so Auto · Proton/Windscribe runs
-        // over Aether like its members -- it used to be excluded
-        // here, which silently ran Auto direct.
+        // its stored mode says. Amnezia has no section: it is
+        // WARP-like itself and runs its own path. Fail-closed: a
+        // profile that cannot dial through a proxy refuses the
+        // connection instead of leaking direct. An auto-select
+        // wrapper of the section DOES chain: its member outbounds
+        // are patched onto the carrier by withCarrierProxy.
+        // Global Auto (no subscription) chains whenever any
+        // account section is on — Psiphon/Tor-only switches do
+        // not drag it (see aetherSectionOf) — and the whole group
+        // rides, members from plain sections included.
         val section = aetherSectionOf(profile)
+        val globalAuto = profile.isAutoSelect && profile.subscriptionId.isBlank()
         if (section != null &&
             dev.vexa.vpn.domain.model.AetherRoutingState.enabled(section) &&
-            !profile.isAether && !profile.isCrossChain &&
-            !profile.isProxyChain
+            !profile.isAether
         ) {
             val outer = aetherCarrierFor(profile, syntheticId = "section-aether-carrier")
             if (!outer.canCarryChain) {
-                throw CrossChainUnsupportedException(CrossChainUnsupportedException.CARRIER, outer.name)
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.CarrierCannotCarry,
+                    CrossChainUnsupportedException(
+                        CrossChainUnsupportedException.CARRIER, outer.name,
+                    ),
+                    overAether = true,
+                )
             }
             if (!profile.canDialThroughProxy && !profile.isAutoSelect) {
-                throw CrossChainUnsupportedException(CrossChainUnsupportedException.DIALER, profile.name)
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.CannotDialThroughCarrier,
+                    CrossChainUnsupportedException(
+                        CrossChainUnsupportedException.DIALER, profile.name,
+                    ),
+                    overAether = true,
+                )
             }
-            udpMismatch(profile, outer)?.let { throw it }
-            return AetherShape.Chained(inner = profile, outer = outer)
+            udpMismatch(profile, outer)?.let { error ->
+                return blocked(
+                    profile,
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.UdpUnsupported,
+                    error,
+                    overAether = true,
+                )
+            }
+            return chained(
+                profile, outer,
+                if (globalAuto) {
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.GlobalAutoOverAether
+                } else {
+                    dev.vexa.vpn.domain.model.RoutePlan.Reason.OverAetherSection
+                },
+            )
         }
-        // Aether itself always runs alone. Psiphon / Tor / another profile
-        // around it is a chain or cross-engine profile, which the planners
-        // already handle for every tunnel kind, Aether included.
-        return AetherShape.Alone
+
+        // Plain profile, Aether itself, or global Auto with no
+        // account section on: dials direct, labeled as such.
+        return RouteDecision(
+            dev.vexa.vpn.domain.model.RoutePlan(
+                hops = listOf(
+                    hop(
+                        profile,
+                        dev.vexa.vpn.domain.model.RoutePlan.Mode.Direct,
+                        if (globalAuto) {
+                            dev.vexa.vpn.domain.model.RoutePlan.Reason.GlobalAutoDirect
+                        } else {
+                            dev.vexa.vpn.domain.model.RoutePlan.Reason.PlainProfile
+                        },
+                    ),
+                ),
+                directRule = directRule,
+            ),
+            AetherShape.Alone,
+        )
+    }
+
+    fun aetherShape(profile: VpnProfile): AetherShape {
+        val decision = routeDecision(profile)
+        decision.error?.let { throw it }
+        return decision.shape
     }
 
     /**
@@ -1003,8 +1279,9 @@ class ConfigRepository(private val store: KeyValueStore) {
     fun overAetherCarrierSettings(
         profile: VpnProfile,
     ): dev.vexa.vpn.domain.config.AetherProfile? {
-        val shape = runCatching { aetherShape(profile.runnable()) }.getOrNull() ?: return null
-        val chained = shape as? AetherShape.Chained ?: return null
+        val decision = routeDecision(profile.runnable())
+        if (decision.plan.isBlocked) return null
+        val chained = decision.shape as? AetherShape.Chained ?: return null
         return chained.outer.aetherSettings()
     }
 
@@ -1017,16 +1294,8 @@ class ConfigRepository(private val store: KeyValueStore) {
      * [overAetherCarrierSettings] alone cannot distinguish "not
      * selected" from "selected but unbuildable" (both null).
      */
-    fun overAetherSelected(profile: VpnProfile): Boolean {
-        if (profile.isAether || profile.isCrossChain || profile.isProxyChain) return false
-        if (runsOverAether(profile)) return true
-        val windscribe = dev.vexa.vpn.domain.config.WindscribeMeta.parse(profile.note)
-        val protonOverAether =
-            dev.vexa.vpn.domain.config.ProtonMeta.parse(profile.note)?.second == true
-        if ((windscribe != null && windscribe.overAether) || protonOverAether) return true
-        val section = aetherSectionOf(profile) ?: return false
-        return dev.vexa.vpn.domain.model.AetherRoutingState.enabled(section)
-    }
+    fun overAetherSelected(profile: VpnProfile): Boolean =
+        routePlan(profile).overAetherSelected
 
     /**
      * Probe config for ping/real-delay. Proxy chains build their chain
@@ -1037,6 +1306,10 @@ class ConfigRepository(private val store: KeyValueStore) {
      * over-Aether profile means no probe — never a direct fallback.
      */
     fun chainProbeConfig(profile: VpnProfile, carrierPort: Int? = null): String? {
+        // Same plan as connect/UI: a Blocked hop never probes,
+        // and a Carrier hop never probes direct.
+        val plan = routePlan(profile)
+        if (plan.isBlocked) return null
         if (profile.isProxyChain) {
             return runCatching {
                 buildChainConfig(profile, XrayJsonBuilder.BuildOptions(), forSpeedtest = true)
@@ -1049,7 +1322,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             // the member group. Over Aether the whole group is
             // patched onto the carrier (members are independent
             // roots); selected-but-no-carrier fails closed.
-            if (carrierPort == null && overAetherSelected(profile)) return null
+            if (carrierPort == null && plan.requiresCarrier) return null
             return runCatching {
                 val config = buildAutoSelectConfig(
                     profile,
@@ -1065,8 +1338,9 @@ class ConfigRepository(private val store: KeyValueStore) {
                 dev.vexa.vpn.core.LogBus.append("W/Ping auto: ${it.message}")
             }.getOrNull()
         }
-        val shape = runCatching { aetherShape(profile.runnable()) }.getOrNull() ?: return null
-        val chained = shape as? AetherShape.Chained ?: return null
+        val decision = routeDecision(profile.runnable())
+        if (decision.plan.isBlocked) return null
+        val chained = decision.shape as? AetherShape.Chained ?: return null
         val port = carrierPort ?: return null
         return runCatching {
             val inner = chained.inner.runnable()
@@ -2017,7 +2291,7 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     /**
      * Read a sealed at-rest secret (session/auth/identity) from
-     * [key], rewriting a legacy `zsx:` value in device-bound form on
+     * [key], rewriting a legacy sealed value in current `ks2:` form on
      * first read. The rewrite only happens after the replacement
      * round-trips (see [AtRestSecret.migrated]), and a failed write
      * leaves the legacy value in place for the next read.
@@ -2026,7 +2300,15 @@ class ConfigRepository(private val store: KeyValueStore) {
         val raw = store.getString(key) ?: return null
         if (AtRestSecret.needsMigration(raw)) {
             val migrated = AtRestSecret.migrated(raw)
-            if (migrated != raw) runCatching { store.putString(key, migrated) }
+            if (migrated != raw) {
+                runCatching { store.putString(key, migrated) }
+                    .onFailure {
+                        dev.vexa.vpn.crypto.SealAlerts.report(
+                            dev.vexa.vpn.crypto.SealFailureKind.Migration, key,
+                        )
+                        LogBus.append("E/Servers could not re-seal stored secret $key: ${it.message}")
+                    }
+            }
         }
         return Ikev2Profile.openSecret(raw)
     }
@@ -3776,7 +4058,15 @@ class ConfigRepository(private val store: KeyValueStore) {
         val migrated = profiles.map { it.migratedSecrets() }
         if (migrated != profiles) {
             runCatching { store.putString(KEY_PROFILES, json.encodeToString(migrated)) }
-            LogBus.append("I/Servers stored secrets re-sealed with the device key")
+                .onSuccess {
+                    LogBus.append("I/Servers stored secrets re-sealed with the device key")
+                }
+                .onFailure {
+                    dev.vexa.vpn.crypto.SealAlerts.report(
+                        dev.vexa.vpn.crypto.SealFailureKind.Migration, KEY_PROFILES,
+                    )
+                    LogBus.append("E/Servers could not persist re-sealed secrets: ${it.message}")
+                }
         }
         return migrated
     }

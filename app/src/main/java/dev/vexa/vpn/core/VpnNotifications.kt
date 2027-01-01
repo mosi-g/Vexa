@@ -329,6 +329,26 @@ class VpnNotifications(private val ctx: Context) {
         return b.addAction(R.drawable.ic_close, ctx.getString(R.string.action_disconnect), disconnect)
     }
 
+    /**
+     * Standalone alert for a start that was refused without UI
+     * (tile/boot/always-on), e.g. the Private DNS gate. Tapping
+     * opens the app, where the confirmation dialog lives.
+     */
+    fun buildAlert(title: String, body: String): android.app.Notification {
+        createChannel()
+        return NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_tile_vexa)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openApp())
+            .build()
+    }
+
     private fun openApp(): PendingIntent =
         PendingIntent.getActivity(
             ctx, REQ_OPEN, ctx.packageManager.getLaunchIntentForPackage(ctx.packageName),
@@ -365,6 +385,9 @@ class VpnNotifications(private val ctx: Context) {
         const val CHANNEL_ID = "vexa_vpn"
         const val NOTIFICATION_ID = 1
         const val IKEV2_NOTIFICATION_ID = 2
+
+        /** One-shot alerts (e.g. Private DNS gate on a boot start). */
+        const val ALERT_NOTIFICATION_ID = 3
 
         const val ACTION_CONNECT = "dev.vexa.vpn.action.CONNECT"
 

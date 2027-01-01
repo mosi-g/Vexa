@@ -151,6 +151,11 @@ class VexaVpnService : VpnService() {
     private var localAuthEphemeral = false
 
     private var autoSelectSession = false
+    private var lastAutoSelectedId: String? = null
+    private var lastAutoExitGeneration = -1
+    private var sessionNetworkWatch: android.net.ConnectivityManager.NetworkCallback? = null
+    private var sessionNetworkJob: Job? = null
+    private var reverifyJob: Job? = null
     private var networkWatch: android.net.ConnectivityManager.NetworkCallback? = null
     private var networkTypeWatch: android.net.ConnectivityManager.NetworkCallback? = null
     private var underlyingWatch: android.net.ConnectivityManager.NetworkCallback? = null
@@ -256,11 +261,25 @@ class VexaVpnService : VpnService() {
         }
         when {
             command == VpnManager.CMD_START -> {
+                var sealFailed = false
                 val config = intent.getStringExtra(VpnManager.EXTRA_CONFIG)
                     ?: intent.getStringExtra(VpnManager.EXTRA_CONFIG_PATH)?.let { path ->
-
-                        runCatching { java.io.File(path).let { f -> f.readText().also { f.delete() } } }
-                            .getOrNull()
+                        // Sealed handoff (ks2: in noBackupFilesDir,
+                        // see AndroidVpn). The file is deleted either
+                        // way; an unreadable seal is an explicit
+                        // error, never a plaintext fallback.
+                        val file = java.io.File(path)
+                        try {
+                            dev.vexa.vpn.platform.SealedFile.openFile(
+                                file, AndroidVpn.PENDING_CONTEXT,
+                            )
+                        } catch (e: dev.vexa.vpn.crypto.SealException) {
+                            sealFailed = true
+                            Log.e(TAG, "sealed pending config cannot be opened", e)
+                            null
+                        } finally {
+                            runCatching { file.delete() }
+                        }
                     }
                 remark = intent.getStringExtra(VpnManager.EXTRA_REMARK).orEmpty()
                 val socksPort = intent.getIntExtra(VpnManager.EXTRA_SOCKS_PORT, LocalPorts.XRAY_SOCKS)
@@ -269,7 +288,12 @@ class VexaVpnService : VpnService() {
                 proxyOnly = intent.getBooleanExtra(VpnManager.EXTRA_PROXY_ONLY, false)
                 chainSession = intent.getBooleanExtra(VpnManager.EXTRA_CHAIN, false)
                 if (config.isNullOrBlank()) {
-                    VpnManager.onError(getString(R.string.engine_missing_config))
+                    VpnManager.onError(
+                        getString(
+                            if (sealFailed) R.string.seal_failed_body
+                            else R.string.engine_missing_config,
+                        ),
+                    )
                     stopForeground(Service.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
@@ -307,7 +331,13 @@ class VexaVpnService : VpnService() {
                     }
                 }
             }
-            command == VpnManager.CMD_STOP -> { userStop = true; sessionIntent = false; stopEverything() }
+            command == VpnManager.CMD_STOP -> {
+                userStop = true; sessionIntent = false
+                // Session-only Private DNS confirmation ends with
+                // the session; the next connect asks again.
+                PrivateDnsStatus.clearConfirmation()
+                stopEverything()
+            }
 
             command == VpnManager.CMD_START_ACTIVE -> startActiveProfile(allowProxyOnly = true)
 
@@ -398,6 +428,7 @@ class VexaVpnService : VpnService() {
                     // Same for an active per-app split selection:
                     // the selected apps must not exit direct just
                     // because planning failed.
+                    if (plan.privateDnsBlocked) postPrivateDnsAlert()
                     if ((chainSession || splitIncludeSession) && sessionIntent) {
                         onTunnelFailed(plan.message)
                     }
@@ -623,21 +654,26 @@ class VexaVpnService : VpnService() {
         localProxyPort = settings.effectiveLocalProxyPort
         hevLogLevel = settings.hevTunLogLevel.value
         hevRwTimeout = settings.hevTunRwTimeout
-        // Local proxy auth (default on, Settings toggle): TUN
-        // mode keeps ephemeral per-session credentials; proxy-
-        // only mode uses the stored viewable pair, generating
-        // and persisting it first when blank, so the apps the
-        // user points at the port can be given the password
-        // from Settings > Mode. The same credentials cover the
-        // SOCKS inbound and the HTTP inbound at port+1 (see
-        // LocalProxyAuth.secureXray), including engine fronts:
-        // Tor/Geph/Lantern/Psiphon/Aether sit behind the front,
-        // so their unauthenticated backend listeners are not
-        // the user-facing proxy. Internal probes present
-        // LocalProxyAuth.current either way, so exit
+        // Local proxy auth: the internal socket token always
+        // exists and guards every internal hop (Firefox/SSH/Tor
+        // proxy/carrier/sidecar/probe), whatever the user toggle
+        // says. TUN mode always keeps ephemeral per-session
+        // front credentials — no external app is meant to dial
+        // that front. Only the deliberate user-facing proxy-only
+        // front follows the Settings toggle: on = the stored
+        // viewable pair (generated first when blank, so apps can
+        // be given the password from Settings > Mode), off =
+        // that front alone stays open. The same credentials
+        // cover the SOCKS inbound and the HTTP inbound at
+        // port+1 (see LocalProxyAuth.secureXray). Internal
+        // probes present the right pair per port, so exit
         // verification and readiness keep working. This never
         // touches the TUN/kill-switch path: with auth on and a
         // wrong password an external app simply gets no proxy.
+        // The token is reused across in-session rebuilds/retries
+        // (live hops keep working) and ends with the session.
+        dev.vexa.vpn.domain.config.InternalSocketAuth.current
+            ?: dev.vexa.vpn.domain.config.InternalSocketAuth.begin()
         localAuth = when (
             dev.vexa.vpn.domain.config.LocalProxyAuth.decide(settings, proxyOnly)
         ) {
@@ -670,6 +706,25 @@ class VexaVpnService : VpnService() {
             proxyOnly = false
         }
 
+        // Private DNS gate in the service too (the planner checks
+        // before planning; a CMD_START config can reach here
+        // without planning, and Private DNS may have been turned
+        // on while planning ran). Proxy-only returned above.
+        val gate = PrivateDnsStatus.decide(this, proxyOnly = false)
+        if (gate is dev.vexa.vpn.domain.config.PrivateDnsGate.Decision.Block) {
+            LogBus.append(
+                "E/Private DNS gate (service): mode=${gate.snapshot.mode} " +
+                    "active=${gate.snapshot.active}; refusing to start",
+            )
+            postPrivateDnsAlert()
+            // Existing hold rules decide: kill-switch/chain/split
+            // sessions hold and retry (the retry planner re-checks
+            // the gate), others stop with the reason shown. Either
+            // way no tunnel starts over a leaking resolver.
+            onTunnelFailed(getString(R.string.private_dns_blocked))
+            return
+        }
+
         if (kind == VpnManager.KIND_OPENCONNECT) { startOpenConnect(configJson, settings); return }
 
         val dnsInChain = kind == VpnManager.KIND_DNS_TUNNEL || kind == VpnManager.KIND_MASTERDNS ||
@@ -688,8 +743,20 @@ class VexaVpnService : VpnService() {
                 setMtu(tunMtu)
 
                 addAddress(iface.ipv4Router, 30)
-                if (settings.enableIpv6) addAddress(iface.ipv6Router, 126)
-                addLanAwareRoutes(bypassLan, settings.enableIpv6)
+                // IPv6 capture-always: address and routes are
+                // installed whether or not the IPv6 setting is
+                // on, so IPv6 cannot bypass the TUN on a
+                // dual-stack network. With the setting off the
+                // bridge gets no IPv6 (hevIpv6 stays null) and
+                // captured IPv6 is dropped inside the TUN.
+                addAddress(iface.ipv6Router, 126)
+                addLanAwareRoutes(bypassLan)
+                if (!settings.enableIpv6) {
+                    LogBus.append(
+                        "I/IPv6 setting is off: capturing IPv6 in the TUN and dropping it " +
+                            "(no leak; apps may pause before falling back to IPv4)",
+                    )
+                }
                 applyAppRules(settings)
 
                 if (kind == VpnManager.KIND_XRAY) {
@@ -770,8 +837,11 @@ class VexaVpnService : VpnService() {
                 profile = sshProfile,
                 cipher = appSettings.sshCipher,
                 compression = appSettings.sshCompression,
-                listenPort = LocalPorts.SSH,
-                maxListenPort = LocalPorts.SSH_MAX,
+                // Kernel-ephemeral port + internal token: the
+                // bridge is an internal hop, not a fixed slot.
+                listenPort = 0,
+                maxListenPort = 0,
+                localAuth = internalAuth(),
             )
             ssh = controller
             val port = controller.start()
@@ -780,27 +850,34 @@ class VexaVpnService : VpnService() {
                 VpnManager.onError(engineFailed(R.string.engine_failed_ssh, controller.lastError))
                 stopEverything(); return@launch
             }
-            bridgeEngine(descriptor, port, tunMtu)
+            dev.vexa.vpn.domain.config.InternalSocketAuth
+                .registerPort(port, internalAuth())
+            bridgeEngine(descriptor, port, tunMtu, engineAuth = internalAuth())
         }
     }
 
     private fun startTor(settings: AppSettings, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
         val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
         val generation = tunnelGeneration
-        val torPort = LocalPortPicker.pickRandom()
-        val controller = dev.vexa.vpn.core.tor.TorController(
+        lateinit var controller: dev.vexa.vpn.core.tor.TorController
+        controller = dev.vexa.vpn.core.tor.TorController(
             context = this@VexaVpnService,
             settings = settings,
             onBootstrapped = {
+                // socksPort is the authenticated proxy in front of
+                // Tor's unix socket; Tor has no TCP listener.
                 if (generation == startGeneration.get() &&
                     bridged.compareAndSet(false, true)
-                ) bridgeEngine(descriptor, torPort, tunMtu, onion = true)
+                ) bridgeEngine(
+                    descriptor, controller.socksPort, tunMtu,
+                    onion = true, engineAuth = internalAuth(),
+                )
             },
             onProgress = { pct -> LogBus.append("I/Tor bootstrap $pct%") },
             onStopped = { reason ->
                 if (generation == startGeneration.get()) onTunnelFailed(reason)
             },
-            socksPort = torPort,
+            localAuth = internalAuth(),
         )
         tor = controller
         if (!controller.start()) stopEverything() else armTorBootstrapDeadline(bridged)
@@ -823,8 +900,10 @@ class VexaVpnService : VpnService() {
         }
         val controller = DnsTunnelController(
             dnsProfile,
-            listenPort = LocalPorts.DNS_TUNNEL,
-            maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
+            // Ephemeral: the core cannot authenticate, so its
+            // port must not be a predictable slot.
+            listenPort = 0,
+            maxListenPort = 0,
             // Process cores (dnstt/cottendns) exec from the core
             // store and keep generated configs under filesDir/dnscore.
             context = this@VexaVpnService,
@@ -855,8 +934,9 @@ class VexaVpnService : VpnService() {
                 profile = sshProfile,
                 cipher = appSettings.sshCipher,
                 compression = appSettings.sshCompression,
-                listenPort = LocalPorts.SSH_OVER_DNS,
-                maxListenPort = LocalPorts.SSH_OVER_DNS_MAX,
+                listenPort = 0,
+                maxListenPort = 0,
+                localAuth = internalAuth(),
                 proxySocksHost = "127.0.0.1",
                 proxySocksPort = port,
                 proxySocksUser = dnsProfile.socksUser,
@@ -875,7 +955,17 @@ class VexaVpnService : VpnService() {
             port
         }
 
-        bridgeEngine(descriptor, upstreamPort, tunMtu, unreachable = R.string.dns_tunnel_unreachable)
+        if (upstreamPort != port) {
+            dev.vexa.vpn.domain.config.InternalSocketAuth
+                .registerPort(upstreamPort, internalAuth())
+        }
+        bridgeEngine(
+            descriptor, upstreamPort, tunMtu,
+            unreachable = R.string.dns_tunnel_unreachable,
+            // SSH-over-DNS front demands the token; the DNS core
+            // itself cannot authenticate (phase-B skip).
+            engineAuth = if (upstreamPort != port) internalAuth() else null,
+        )
     }
 
     private fun startMasterDns(
@@ -898,8 +988,8 @@ class VexaVpnService : VpnService() {
         val effective = profile
         val controller = MasterDnsController(
             effective, this, filesDir,
-            listenPort = LocalPorts.MASTER_DNS,
-            maxListenPort = LocalPorts.MASTER_DNS_MAX,
+            listenPort = 0,
+            maxListenPort = 0,
             onEncryptionMethodProven = { method ->
                 persistMasterDnsMethod(profile, method)
             },
@@ -990,6 +1080,7 @@ class VexaVpnService : VpnService() {
             configureBuilder = { b -> b.applyAppRules(appSettings, selfInTunnel = true) },
 
             fallbackDns = appSettings.vpnDns.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() },
+            enableIpv6 = appSettings.enableIpv6,
             // No SOCKS: the TUN carries this app, so the exit
             // probe is a plain socket through the tunnel.
             onUp = {
@@ -1003,6 +1094,22 @@ class VexaVpnService : VpnService() {
             },
         )
         openConnect = controller
+        // Pre-hold: a full-block TUN holds other apps' traffic
+        // during the gateway handshake/auth, until the
+        // OpenConnect TUN atomically replaces it in onSetupTun.
+        // The exit probe then runs with traffic already inside
+        // the tunnel (libopenconnect owns the fd; there is no
+        // bridge to withhold, and a self-only TUN would send
+        // other apps direct), so Connected is still gated on
+        // verification and a failed decision holds traffic.
+        if (!establishBlockingTun()) {
+            LogBus.append("E/OpenConnect pre-hold TUN could not be established; not starting unheld")
+            openConnect = null
+            VpnManager.onError(getString(R.string.engine_no_interface))
+            stopEverything()
+            return
+        }
+        LogBus.append("I/OpenConnect: traffic held until the gateway tunnel is up")
         if (!controller.start()) stopEverything()
         else armConnectDeadline("OpenConnect", OPENCONNECT_CONNECT_TIMEOUT_MS) { !connected }
     }
@@ -1032,7 +1139,14 @@ class VexaVpnService : VpnService() {
         singBox = engine
         singBoxLastUp = 0L
         singBoxLastDown = 0L
-        val securedJson = localAuth?.let { dev.vexa.vpn.domain.config.LocalProxyAuth.secureSingBox(configJson, it) } ?: configJson
+        // TUN front is always ephemeral-authenticated; a config
+        // that cannot be secured fails closed, never starts open.
+        val securedJson = dev.vexa.vpn.domain.config.LocalProxyAuth
+            .secureSingBox(configJson, localAuth ?: internalAuth())
+        if (securedJson == null) {
+            VpnManager.onError(getString(R.string.config_invalid))
+            stopEverything(); return
+        }
         if (dev.vexa.vpn.domain.config.InsecureTls.found(configJson)) {
             LogBus.append("W/TLS certificate verification is OFF for a server in this config; it can be impersonated")
         }
@@ -1138,7 +1252,8 @@ class VexaVpnService : VpnService() {
         VpnManager.activeSessionHasTun = false
         VpnManager.setActiveKind(kind)
         advance(VpnNotifications.Stage.Engine)
-        if (!XrayController.start(ported(configJson, socksPort))) {
+        val secured = ported(configJson, socksPort)
+        if (secured == null || !XrayController.start(secured, openFrontPort(socksPort))) {
             VpnManager.onError(coreStartError())
             stopEverything()
             return
@@ -1157,7 +1272,8 @@ class VexaVpnService : VpnService() {
             return
         }
         val socksPort = freePairFor(preferredPort)
-        if (!XrayController.start(ported(configJson, socksPort))) {
+        val secured = ported(configJson, socksPort)
+        if (secured == null || !XrayController.start(secured, openFrontPort(socksPort))) {
             VpnManager.onError(coreStartError())
             stopEverything()
             return
@@ -1173,10 +1289,48 @@ class VexaVpnService : VpnService() {
         }
     }
 
-    private fun ported(json: String, port: Int): String {
+    /** The session internal socket token; never absent. */
+    private fun internalAuth(): dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials =
+        dev.vexa.vpn.domain.config.InternalSocketAuth.ensure()
+
+    /**
+     * Front config on [port], every loopback inbound secured.
+     * Null = fail closed: the caller must not start the core.
+     * With no front pair (proxy-only password off) the front
+     * itself is the one deliberate open inbound; everything
+     * else still takes the internal token.
+     */
+    private fun ported(json: String, port: Int): String? {
         val moved = XrayJsonBuilder.withLocalPorts(json, LocalPorts.XRAY_SOCKS, port)
-        return localAuth?.let { dev.vexa.vpn.domain.config.LocalProxyAuth.secureXray(moved, it, port) } ?: moved
+        val credentials = localAuth ?: internalAuth()
+        return dev.vexa.vpn.domain.config.LocalProxyAuth.secureXray(
+            moved, credentials, port,
+            openPort = if (localAuth == null) port else null,
+        )
     }
+
+    /** Open-front port to hand the transform, when applicable. */
+    private fun openFrontPort(port: Int): Int? =
+        if (localAuth == null) port else null
+
+    /**
+     * Token an inner hop must present to a carrier of [outerKind],
+     * or null when that core cannot authenticate its listener
+     * (random loopback port + authenticated front is the
+     * mitigation; see SECURITY.md phase-B table).
+     */
+    private fun carrierAuthFor(
+        outerKind: String?,
+    ): dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? =
+        when (outerKind) {
+            VpnManager.KIND_PSIPHON, VpnManager.KIND_AETHER,
+            VpnManager.KIND_LANTERN, VpnManager.KIND_GEPH,
+            VpnManager.KIND_DNS_TUNNEL, VpnManager.KIND_MASTERDNS,
+            StartPlanner.KIND_RAKHSH -> null
+            // Tor proxy, SSH, Firefox and the Xray carrier all
+            // demand the internal token.
+            else -> internalAuth()
+        }
 
     private fun freePairFor(preferred: Int): Int {
         val deadline = System.currentTimeMillis() + PORT_WAIT_MS
@@ -1192,6 +1346,8 @@ class VexaVpnService : VpnService() {
 
     private fun onXrayStarted() {
         autoSelectSession = AutoSelect.activate()
+        lastAutoSelectedId = null
+        lastAutoExitGeneration = -1
         if (!autoSelectSession) return
         LogBus.append("I/Auto-select: started over ${AutoSelect.session.value?.memberProfiles?.size ?: 0} servers")
         watchNetworkChanges()
@@ -1205,20 +1361,36 @@ class VexaVpnService : VpnService() {
         container.configRepository.rememberAutoSelectPick(session.profileId, selectedId)
         val picked = container.configRepository.profile(selectedId) ?: return
         val label = getString(R.string.auto_notif_remark, picked.name)
-        if (connected && (label != remark || picked.engineLabel != engineName)) {
-            // Remark refresh for an already verified session.
-            // A member switch changes the exit without
-            // re-verification; auto-select exits are any-exit by
-            // design, so the initial gate is the check that
-            // applies (see ExitVerification).
-            remark = label
-            engineName = picked.engineLabel
-            VpnManager.onConnected(remark)
-        }
         events.forEach { e ->
             val from = session.memberProfiles[e.from]?.let { container.configRepository.profile(it)?.name } ?: e.from
             val to = session.memberProfiles[e.to]?.let { container.configRepository.profile(it)?.name } ?: e.to
             LogBus.append("I/Auto-select: ${e.reason} $from -> $to")
+        }
+        // A member switch changes the exit underneath a Connected
+        // session: re-verify before announcing the new member.
+        // The first observation is the initial pick the connect
+        // gate already verified, not a switch.
+        val switched = connected && (
+            (lastAutoSelectedId == null && session.exitGeneration > 0) ||
+                (lastAutoSelectedId != null &&
+                    (selectedId != lastAutoSelectedId ||
+                        session.exitGeneration != lastAutoExitGeneration ||
+                        events.isNotEmpty()))
+            )
+        lastAutoSelectedId = selectedId
+        lastAutoExitGeneration = session.exitGeneration
+        if (switched) {
+            reverifyExit(ExitReverification.Trigger.AutoSelectSwitch) {
+                if (connected && (label != remark || picked.engineLabel != engineName)) {
+                    remark = label
+                    engineName = picked.engineLabel
+                    VpnManager.onConnected(remark)
+                }
+            }
+        } else if (connected && (label != remark || picked.engineLabel != engineName)) {
+            remark = label
+            engineName = picked.engineLabel
+            VpnManager.onConnected(remark)
         }
     }
 
@@ -1268,13 +1440,16 @@ class VexaVpnService : VpnService() {
         val enginePort = LocalPortPicker.pickRandom()
         val port = freePairFor(localProxyPort)
         val egress = XrayJsonBuilder.aetherEgress(
-            LocalPortPicker.pick(LocalPorts.AETHER_EGRESS, setOf(enginePort, port, port + 1)),
+            LocalPortPicker.pickRandom(setOf(enginePort, port, port + 1)),
             settings,
         )
         val front = runCatching { StartPlanner(this).engineFront(enginePort, udp = true, egress = egress) }
             .onFailure { Log.e(TAG, "the routing front could not be built", it) }
             .getOrNull()
-        if (front == null || !FrontCore.start(this, ported(front, port))) {
+        val securedFront = front?.let { ported(it, port) }
+        if (securedFront == null ||
+            !FrontCore.start(this, securedFront, openFrontPort(port))
+        ) {
             VpnManager.onError(coreStartError(FrontCore.lastError))
             stopEverything(); return
         }
@@ -1305,6 +1480,9 @@ class VexaVpnService : VpnService() {
         upstreamPort: Int?,
         tcpOnlyUpstream: Boolean,
         outer: Boolean,
+        // Token for an authenticated carrier; null when the
+        // carrier core cannot authenticate.
+        upstreamAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
         onReady: (Int) -> Unit,
     ) {
         val settings = aetherSettingsOf(configJson) ?: return onReady(-1)
@@ -1315,7 +1493,10 @@ class VexaVpnService : VpnService() {
         val controller = AetherController(this)
         if (outer) outerAether = controller else aether = controller
         val enginePort = LocalPortPicker.pickRandom(setOfNotNull(upstreamPort))
-        val carrier = upstreamPort?.let { "socks5://127.0.0.1:$it" }
+        val carrier = upstreamPort?.let {
+            val userinfo = upstreamAuth?.let { auth -> "${auth.user}:${auth.pass}@" }.orEmpty()
+            "socks5://$userinfo" + "127.0.0.1:$it"
+        }
         val handshake = carrier != null && settings.carrierIsHandshake
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val arguments = dev.vexa.vpn.domain.config.AetherCommand.build(
@@ -1471,6 +1652,7 @@ class VexaVpnService : VpnService() {
         subscriptionId: String,
         profile: dev.vexa.vpn.domain.config.FirefoxProfile,
         upstreamSocksPort: Int? = null,
+        upstreamAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
     ): FirefoxController? {
         val repository = (application as dev.vexa.vpn.VexaApp)
             .container.configRepository
@@ -1482,6 +1664,8 @@ class VexaVpnService : VpnService() {
             protect = { socket -> runCatching { protect(socket) }.getOrDefault(false) },
             onAuthUpdated = { updated -> repository.saveFirefoxAuth(subscriptionId, updated) },
             upstreamSocksPort = upstreamSocksPort,
+            localAuth = internalAuth(),
+            upstreamAuth = upstreamAuth,
         )
     }
 
@@ -1493,7 +1677,9 @@ class VexaVpnService : VpnService() {
             VpnManager.onError(getString(R.string.firefox_missing)); stopEverything(); return
         }
         firefox = controller
-        val port = LocalPortPicker.pick(LocalPorts.FIREFOX)
+        val port = LocalPortPicker.pickRandom()
+        dev.vexa.vpn.domain.config.InternalSocketAuth
+            .registerPort(port, internalAuth())
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             if (!controller.start(port) || !controller.awaitReady(port)) {
                 if (firefox !== controller) return@launch
@@ -1501,7 +1687,7 @@ class VexaVpnService : VpnService() {
                 stopEverything(); return@launch
             }
             if (firefox !== controller) return@launch
-            bridgeEngine(descriptor, port, tunMtu, udp = false)
+            bridgeEngine(descriptor, port, tunMtu, udp = false, engineAuth = internalAuth())
         }
     }
 
@@ -1515,11 +1701,12 @@ class VexaVpnService : VpnService() {
         outer: Boolean,
         configJson: String,
         upstreamSocksPort: Int? = null,
+        upstreamAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
         onReady: (Int) -> Unit,
     ) {
         val parsed = firefoxConfigOf(configJson)
         val controller = parsed?.let { (subscriptionId, profile) ->
-            newFirefoxController(subscriptionId, profile, upstreamSocksPort)
+            newFirefoxController(subscriptionId, profile, upstreamSocksPort, upstreamAuth)
         }
         if (controller == null) {
             VpnManager.onError(
@@ -1530,7 +1717,9 @@ class VexaVpnService : VpnService() {
             stopEverything(); return
         }
         if (outer) outerFirefox = controller else firefox = controller
-        val port = LocalPortPicker.pick(LocalPorts.FIREFOX)
+        val port = LocalPortPicker.pickRandom()
+        dev.vexa.vpn.domain.config.InternalSocketAuth
+            .registerPort(port, internalAuth())
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val ok = controller.start(port) && controller.awaitReady(port)
             if ((if (outer) outerFirefox else firefox) !== controller) return@launch
@@ -1567,9 +1756,10 @@ class VexaVpnService : VpnService() {
         advance(VpnNotifications.Stage.Engine)
         val mark = startMark
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            // LocalPorts has no Rakhsh slot yet; 10930 sits clear of
-            // Lantern's 10920/10921 and the picker walks up if taken.
-            val port = LocalPortPicker.pick(10930)
+            // Random port: the Rakhsh core cannot authenticate
+            // its mixed inbound (phase-B skip), so it must not
+            // sit at a predictable slot behind the front.
+            val port = LocalPortPicker.pickRandom()
             val runtime = try {
                 val dir = java.io.File(filesDir, "rakhsh").apply { mkdirs() }
                 val file = java.io.File(dir, "entry.runtime.toml")
@@ -1679,6 +1869,10 @@ class VexaVpnService : VpnService() {
         onion: Boolean = false,
         unreachable: Int? = null,
         udp: Boolean = false,
+        // Token the front presents to an authenticated engine
+        // hop (Firefox/SSH/Tor proxy); null for cores that
+        // cannot authenticate their listener.
+        engineAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
     ) {
         if (descriptor != null && tun !== descriptor) {
             // Engine from a superseded session came up late:
@@ -1700,11 +1894,16 @@ class VexaVpnService : VpnService() {
             )
             stopEverything(); return
         }
-        val front = runCatching { StartPlanner(this).engineFront(enginePort, onion, udp) }
+        val front = runCatching {
+            StartPlanner(this).engineFront(enginePort, onion, udp, engineAuth = engineAuth)
+        }
             .onFailure { Log.e(TAG, "the routing front could not be built", it) }
             .getOrNull()
         val port = freePairFor(localProxyPort)
-        if (front == null || !FrontCore.start(this, ported(front, port))) {
+        val securedFront = front?.let { ported(it, port) }
+        if (securedFront == null ||
+            !FrontCore.start(this, securedFront, openFrontPort(port))
+        ) {
             VpnManager.onError(coreStartError(FrontCore.lastError))
             stopEverything(); return
         }
@@ -1926,13 +2125,14 @@ class VexaVpnService : VpnService() {
      * (OpenConnect), so a plain socket already exits through it.
      * [onVerified] runs only after the observed exit matches the
      * session expectation; callers bridge the TUN and announce
-     * Connected inside it, so for bridged engines other apps'
-     * traffic stays captured-but-unforwarded (held) until the
-     * decision. Engines that own their TUN forwarding
-     * (OpenConnect, sing-box) cannot be held this way — their
-     * traffic already flows through the tunnel during the probe,
-     * but Connected is still not announced, and a failed
-     * decision holds traffic via the kill-switch TUN.
+     * Connected inside it, so for bridged engines (Xray, sing-box
+     * behind hev/zeptun, engine fronts) other apps' traffic stays
+     * captured-but-unforwarded (held) until the decision.
+     * OpenConnect is pre-held on a blocking TUN during its
+     * handshake, but once its TUN is up libopenconnect owns the
+     * fd and traffic flows through the tunnel during the probe;
+     * Connected is still not announced, and a failed decision
+     * holds traffic via the kill-switch TUN.
      */
     private fun verifyExitThen(socksPort: Int?, onVerified: () -> Unit) {
         val generation = tunnelGeneration
@@ -2023,6 +2223,206 @@ class VexaVpnService : VpnService() {
         }
     }
 
+    private fun postPrivateDnsAlert() {
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.notify(
+                VpnNotifications.ALERT_NOTIFICATION_ID,
+                notifications.buildAlert(
+                    getString(R.string.private_dns_title),
+                    getString(R.string.private_dns_blocked),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Re-verify the exit of a Connected session whose exit may
+     * have changed: auto-select member switch or underlying
+     * network change. Detect-and-close (traffic already flows;
+     * see ExitReverification): a definite mismatch holds traffic
+     * immediately, an unverifiable probe retries a bounded number
+     * of times with a warning, then holds. [onVerified] runs only
+     * on a verified exit. A newer re-verify supersedes an older
+     * one; a stop/new session drops the result.
+     */
+    private fun reverifyExit(
+        trigger: ExitReverification.Trigger,
+        onVerified: () -> Unit = {},
+    ) {
+        if (!connected || userStop || killSwitchActive) return
+        val generation = tunnelGeneration
+        val sessionId = VpnManager.status.value.sessionId
+        val socksPort = if (kind == VpnManager.KIND_OPENCONNECT) null
+        else VpnManager.activeSocksPort
+        if (kind != VpnManager.KIND_OPENCONNECT && socksPort == null) {
+            LogBus.append(
+                "W/Exit re-verification ($trigger): no SOCKS port to probe through; " +
+                    "holding traffic rather than trusting the exit",
+            )
+            failReverify()
+            return
+        }
+        reverifyJob?.cancel()
+        reverifyJob = scope.launch(Dispatchers.IO) {
+            // Let a core rebuild / member switch settle first.
+            while (swappingCore) delay(SWAP_POLL_MS)
+            var attempt = 0
+            while (attempt < ExitReverification.MAX_ATTEMPTS) {
+                attempt++
+                // Bridged engines exclude this app from the TUN,
+                // so the direct baseline can be recaptured on the
+                // current network; OpenConnect carries the app,
+                // so its pre-connect baseline is the only one.
+                if (trigger == ExitReverification.Trigger.NetworkChange &&
+                    kind != VpnManager.KIND_OPENCONNECT
+                ) {
+                    dev.vexa.vpn.data.net.ExitProbe
+                        .fetch(socksPort = null, budgetMs = DIRECT_BASELINE_BUDGET_MS)
+                        ?.ip?.let { directIpBaseline = it }
+                }
+                val exit = dev.vexa.vpn.data.net.ExitProbe.fetch(socksPort)
+                val decision = ExitVerification.decide(
+                    exitExpectation,
+                    directIpBaseline,
+                    exit,
+                )
+                if (!isCurrentStart(generation) || !connected ||
+                    killSwitchActive || userStop
+                ) {
+                    LogBus.append("I/Exit re-verification result dropped; the session moved on")
+                    return@launch
+                }
+                when (ExitReverification.actionFor(decision, attempt)) {
+                    ExitReverification.Action.Continue -> {
+                        val verified = decision as ExitVerification.Decision.Verified
+                        LogBus.append(
+                            "I/Exit re-verification ($trigger): exit ${verified.exit.ip}" +
+                                (verified.exit.countryCode?.let { " ($it)" } ?: "") +
+                                " verified",
+                        )
+                        onVerified()
+                        return@launch
+                    }
+                    ExitReverification.Action.Retry -> {
+                        LogBus.append(
+                            "W/Exit re-verification ($trigger) attempt $attempt/" +
+                                "${ExitReverification.MAX_ATTEMPTS}: exit unverifiable; retrying",
+                        )
+                        VpnManager.onWarning(
+                            getString(R.string.exit_reverify_unverifiable),
+                            sessionId = sessionId,
+                        )
+                        delay(REVERIFY_RETRY_MS)
+                        if (!isCurrentStart(generation) || !connected || userStop) {
+                            return@launch
+                        }
+                    }
+                    ExitReverification.Action.Close -> {
+                        LogBus.append(
+                            "E/Exit re-verification ($trigger) failed: $decision; holding traffic",
+                        )
+                        failReverify()
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Close a session whose re-verified exit is wrong or stays
+     * unverifiable: hold traffic on the blocking TUN (even with
+     * the kill switch off, like the initial gate) and let the
+     * retry replan; proxy-only has nothing to hold and stops.
+     */
+    private fun failReverify() {
+        val reason = getString(R.string.exit_reverify_failed)
+        if (!proxyOnly && sessionIntent && ensureKillSwitchTun()) {
+            holdTraffic(reason)
+        } else {
+            VpnManager.onError(reason)
+            stopEverything()
+        }
+    }
+
+    /**
+     * Session network watcher: on an underlying-network change,
+     * re-check the Private DNS gate (activation is per-network)
+     * and re-verify the exit. Also re-checks Private DNS when
+     * link properties change on the same network. Registered for
+     * every connected session, not only Xray/auto-select.
+     */
+    private fun watchSessionNetwork() {
+        if (sessionNetworkWatch != null) return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            private var current: android.net.Network? = null
+
+            override fun onAvailable(network: android.net.Network) {
+                val previous = current
+                current = network
+                if (previous == null || previous == network) return
+                sessionNetworkJob?.cancel()
+                sessionNetworkJob = scope.launch {
+                    delay(NETWORK_SETTLE_MS)
+                    if (!connected || userStop || killSwitchActive) return@launch
+                    LogBus.append("I/Network changed; re-checking Private DNS and re-verifying the exit")
+                    if (!recheckPrivateDns()) return@launch
+                    reverifyExit(ExitReverification.Trigger.NetworkChange)
+                }
+            }
+
+            override fun onLinkPropertiesChanged(
+                network: android.net.Network,
+                linkProperties: android.net.LinkProperties,
+            ) {
+                if (network != current) return
+                sessionNetworkJob?.cancel()
+                sessionNetworkJob = scope.launch {
+                    delay(NETWORK_SETTLE_MS)
+                    if (!connected || userStop || killSwitchActive) return@launch
+                    recheckPrivateDns()
+                }
+            }
+        }
+        UnderlyingNetwork.watch(this, callback)
+            .onSuccess { sessionNetworkWatch = callback }
+            .onFailure { Log.w(TAG, "session network watch unavailable", it) }
+    }
+
+    private fun stopSessionNetworkWatch() {
+        sessionNetworkJob?.cancel()
+        sessionNetworkJob = null
+        reverifyJob?.cancel()
+        reverifyJob = null
+        sessionNetworkWatch?.let { UnderlyingNetwork.unwatch(this, it) }
+        sessionNetworkWatch = null
+    }
+
+    /**
+     * Private DNS re-check mid-session. False when it now blocks
+     * unconfirmed: traffic is held (the resolver is leaking names
+     * outside the TUN) and the retry planner re-checks the gate,
+     * so the hold lasts until Private DNS is off or the user
+     * disconnects and confirms.
+     */
+    private fun recheckPrivateDns(): Boolean {
+        val gate = PrivateDnsStatus.decide(this, proxyOnly)
+        if (gate !is dev.vexa.vpn.domain.config.PrivateDnsGate.Decision.Block) return true
+        LogBus.append(
+            "E/Private DNS gate (network change): mode=${gate.snapshot.mode} " +
+                "active=${gate.snapshot.active}; holding traffic",
+        )
+        postPrivateDnsAlert()
+        val reason = getString(R.string.private_dns_blocked)
+        if (!proxyOnly && sessionIntent && ensureKillSwitchTun()) {
+            holdTraffic(reason)
+        } else {
+            VpnManager.onError(reason)
+            stopEverything()
+        }
+        return false
+    }
+
     private fun finishConnected() {
         if (tunnelGeneration != startGeneration.get()) {
             // An engine from a superseded session came up late.
@@ -2062,6 +2462,7 @@ class VexaVpnService : VpnService() {
         startStatsLoop()
         watchNetworkType()
         watchUnderlyingNetwork()
+        watchSessionNetwork()
     }
 
     private fun watchUnderlyingNetwork() {
@@ -2114,10 +2515,13 @@ class VexaVpnService : VpnService() {
         }
         swappingCore = true
         val started = try {
-            val config = (plan as StartPlanner.Plan.Start).let { ported(it.configJson, it.socksPort) }
-            XrayController.start(config) || run {
+            val startPlan = plan as StartPlanner.Plan.Start
+            val config = ported(startPlan.configJson, startPlan.socksPort)
+            (config != null &&
+                XrayController.start(config, openFrontPort(startPlan.socksPort))) || run {
                 Thread.sleep(SWAP_RETRY_MS)
-                XrayController.start(config)
+                config != null &&
+                    XrayController.start(config, openFrontPort(startPlan.socksPort))
             }
         } finally {
             swappingCore = false
@@ -2175,7 +2579,11 @@ class VexaVpnService : VpnService() {
         }
         swappingCore = true
         val started = try {
-            (plan as StartPlanner.Plan.Start).let { XrayController.start(ported(it.configJson, it.socksPort)) }
+            (plan as StartPlanner.Plan.Start).let { startPlan ->
+                ported(startPlan.configJson, startPlan.socksPort)?.let { secured ->
+                    XrayController.start(secured, openFrontPort(startPlan.socksPort))
+                } ?: false
+            }
         } finally {
             swappingCore = false
         }
@@ -2204,7 +2612,11 @@ class VexaVpnService : VpnService() {
         }
         swappingCore = true
         val started = try {
-            (plan as StartPlanner.Plan.Start).let { XrayController.start(ported(it.configJson, it.socksPort)) }
+            (plan as StartPlanner.Plan.Start).let { startPlan ->
+                ported(startPlan.configJson, startPlan.socksPort)?.let { secured ->
+                    XrayController.start(secured, openFrontPort(startPlan.socksPort))
+                } ?: false
+            }
         } finally {
             swappingCore = false
         }
@@ -2488,10 +2900,7 @@ class VexaVpnService : VpnService() {
 
 
 
-    private fun VpnService.Builder.addLanAwareRoutes(
-        bypassLan: Boolean,
-        ipv6: Boolean,
-    ) {
+    private fun VpnService.Builder.addLanAwareRoutes(bypassLan: Boolean) {
         if (bypassLan) {
             LAN_BYPASS_ROUTES.forEach { cidr ->
                 val slash = cidr.indexOf('/')
@@ -2500,13 +2909,10 @@ class VexaVpnService : VpnService() {
         } else {
             addRoute("0.0.0.0", 0)
         }
-        if (!ipv6) return
-        if (bypassLan) {
-            addRoute("2000::", 3)
-            addRoute("fc00::", 18)
-        } else {
-            addRoute("::", 0)
-        }
+        // IPv6 routes are unconditional (capture-always); the
+        // IPv6 setting only decides forwarding vs dropping.
+        dev.vexa.vpn.domain.config.Ipv6Capture.tunRoutes(bypassLan)
+            .forEach { route -> runCatching { addRoute(route.address, route.prefixLength) } }
     }
 
     private fun shouldBypassLan(settings: AppSettings, configJson: String, kind: String): Boolean =
@@ -2628,6 +3034,7 @@ class VexaVpnService : VpnService() {
         statsJob?.cancel()
         stopNetworkTypeWatch()
         stopUnderlyingWatch()
+        stopSessionNetworkWatch()
         stopAutoSelectSession()
         // Front/Xray first: while they run, a dead engine SOCKS makes
         // Xray flood app/dns EOF errors for the whole teardown.
@@ -2734,6 +3141,7 @@ class VexaVpnService : VpnService() {
         localAuth = null
         localAuthEphemeral = false
         dev.vexa.vpn.domain.config.LocalProxyAuth.end()
+        dev.vexa.vpn.domain.config.InternalSocketAuth.end()
         val tunToClose = tun
         tun = null
         connected = false
@@ -3244,16 +3652,16 @@ class VexaVpnService : VpnService() {
             }
             VpnManager.KIND_TOR -> {
                 val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
-                val torPort = LocalPortPicker.pickRandom()
-                val c = dev.vexa.vpn.core.tor.TorController(
+                lateinit var c: dev.vexa.vpn.core.tor.TorController
+                c = dev.vexa.vpn.core.tor.TorController(
                     context = this@VexaVpnService,
                     settings = settings,
                     onBootstrapped = {
-                        if (bridged.compareAndSet(false, true)) onReady(torPort)
+                        if (bridged.compareAndSet(false, true)) onReady(c.socksPort)
                     },
                     onProgress = { pct -> LogBus.append("I/Tor bootstrap $pct%") },
                     onStopped = { reason -> onTunnelFailed(reason) },
-                    socksPort = torPort,
+                    localAuth = internalAuth(),
                 )
                 outerTor = c
                 if (!c.start()) onReady(-1) else armTorBootstrapDeadline(bridged)
@@ -3269,12 +3677,15 @@ class VexaVpnService : VpnService() {
                         profile = p,
                         cipher = settings.sshCipher,
                         compression = settings.sshCompression,
-                        listenPort = LocalPorts.SSH,
-                        maxListenPort = LocalPorts.SSH_MAX,
+                        listenPort = 0,
+                        maxListenPort = 0,
+                        localAuth = internalAuth(),
                     )
                     outerSsh = c
                     val port = c.start()
                     if (port > 0) {
+                        dev.vexa.vpn.domain.config.InternalSocketAuth
+                            .registerPort(port, internalAuth())
                         onReady(port)
                     } else {
                         onTunnelFailed(
@@ -3297,8 +3708,8 @@ class VexaVpnService : VpnService() {
                 scope.launch {
                     val c = DnsTunnelController(
                         p,
-                        listenPort = LocalPorts.DNS_TUNNEL,
-                        maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
+                        listenPort = 0,
+                        maxListenPort = 0,
                         context = this@VexaVpnService,
                         workDir = java.io.File(filesDir, "dnscore"),
                     )
@@ -3308,11 +3719,25 @@ class VexaVpnService : VpnService() {
             }
 
             else -> {
-                val carrierPort = LocalPortPicker.pick(LocalPorts.CHAIN_CARRIER)
-                val carrier = XrayJsonBuilder.withSocksPort(config, LocalPorts.XRAY_SOCKS, carrierPort)
+                // Random port, internal token on every loopback
+                // inbound: the carrier is an internal hop, never
+                // an open proxy at a known slot. Unsecurable =
+                // fail closed.
+                val carrierPort = LocalPortPicker.pickRandom()
+                val moved = XrayJsonBuilder.withSocksPort(config, LocalPorts.XRAY_SOCKS, carrierPort)
+                val carrier = dev.vexa.vpn.domain.config.LocalProxyAuth
+                    .secureXray(moved, internalAuth(), carrierPort)
                 val onFront = crossInnerKind !in ENGINE_INNERS
                 carrierOnFront = onFront
-                val started = if (onFront) FrontCore.start(this, carrier) else XrayController.start(carrier)
+                if (carrier != null) {
+                    dev.vexa.vpn.domain.config.InternalSocketAuth
+                        .registerPort(carrierPort, internalAuth())
+                }
+                val started = carrier != null && if (onFront) {
+                    FrontCore.start(this, carrier)
+                } else {
+                    XrayController.start(carrier)
+                }
                 if (!started) {
                     VpnManager.onError(coreStartError(if (onFront) FrontCore.lastError else XrayController.lastError))
                     onReady(-1)
@@ -3335,6 +3760,7 @@ class VexaVpnService : VpnService() {
             VpnManager.KIND_AETHER -> startAetherEngine(
                 config,
                 upstreamPort = carrierPort,
+                upstreamAuth = carrierAuthFor(crossOuterKind),
                 tcpOnlyUpstream = crossOuterKind == VpnManager.KIND_TOR || crossOuterKind == VpnManager.KIND_PSIPHON ||
                     crossOuterKind == VpnManager.KIND_LANTERN || crossOuterKind == VpnManager.KIND_GEPH,
                 outer = false,
@@ -3349,13 +3775,13 @@ class VexaVpnService : VpnService() {
                 scope.launch {
                     val c = DnsTunnelController(
                         p,
-                        listenPort = LocalPorts.DNS_TUNNEL,
-                        maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
+                        listenPort = 0,
+                        maxListenPort = 0,
                         context = this@VexaVpnService,
                         workDir = java.io.File(filesDir, "dnscore"),
                         upstreamSocks = "127.0.0.1:$carrierPort",
-                        upstreamSocksUser = "",
-                        upstreamSocksPass = "",
+                        upstreamSocksUser = carrierAuthFor(crossOuterKind)?.user.orEmpty(),
+                        upstreamSocksPass = carrierAuthFor(crossOuterKind)?.pass.orEmpty(),
                     )
                     dnsTunnel = c
                     bridgeEngine(descriptor, c.start(), tunMtu)
@@ -3373,15 +3799,20 @@ class VexaVpnService : VpnService() {
                         profile = p,
                         cipher = settings.sshCipher,
                         compression = settings.sshCompression,
-                        listenPort = LocalPorts.SSH_OVER_DNS,
-                        maxListenPort = LocalPorts.SSH_OVER_DNS_MAX,
+                        listenPort = 0,
+                        maxListenPort = 0,
+                        localAuth = internalAuth(),
                         proxySocksHost = "127.0.0.1",
                         proxySocksPort = carrierPort,
+                        proxySocksUser = carrierAuthFor(crossOuterKind)?.user.orEmpty(),
+                        proxySocksPass = carrierAuthFor(crossOuterKind)?.pass.orEmpty(),
                     )
                     ssh = c
                     val port = c.start()
                     if (port > 0) {
-                        bridgeEngine(descriptor, port, tunMtu)
+                        dev.vexa.vpn.domain.config.InternalSocketAuth
+                            .registerPort(port, internalAuth())
+                        bridgeEngine(descriptor, port, tunMtu, engineAuth = internalAuth())
                     } else {
                         onTunnelFailed(
                             engineFailed(R.string.crosschain_inner_failed, c.lastError) +
@@ -3392,17 +3823,21 @@ class VexaVpnService : VpnService() {
             }
             VpnManager.KIND_TOR -> {
                 val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
-                val torPort = LocalPortPicker.pickRandom(setOf(carrierPort))
-                val c = dev.vexa.vpn.core.tor.TorController(
+                lateinit var c: dev.vexa.vpn.core.tor.TorController
+                c = dev.vexa.vpn.core.tor.TorController(
                     context = this@VexaVpnService,
                     settings = settings,
                     onBootstrapped = {
-                        if (bridged.compareAndSet(false, true)) bridgeEngine(descriptor, torPort, tunMtu, onion = true)
+                        if (bridged.compareAndSet(false, true)) bridgeEngine(
+                            descriptor, c.socksPort, tunMtu,
+                            onion = true, engineAuth = internalAuth(),
+                        )
                     },
                     onProgress = { pct -> LogBus.append("I/Tor bootstrap $pct%") },
                     onStopped = { reason -> onTunnelFailed(reason) },
                     upstreamSocksPort = carrierPort,
-                    socksPort = torPort,
+                    localAuth = internalAuth(),
+                    upstreamAuth = carrierAuthFor(crossOuterKind),
                 )
                 tor = c
                 if (!c.start()) {
@@ -3417,7 +3852,7 @@ class VexaVpnService : VpnService() {
             VpnManager.KIND_PSIPHON -> {
                 val patched = runCatching {
                     dev.vexa.vpn.domain.config.PsiphonConfigBuilder
-                        .withUpstreamProxy(config, carrierPort)
+                        .withUpstreamProxy(config, carrierPort, carrierAuthFor(crossOuterKind))
                 }.getOrNull()
                 if (patched == null) { VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return }
                 val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -3451,19 +3886,23 @@ class VexaVpnService : VpnService() {
                     outer = false,
                     configJson = config,
                     upstreamSocksPort = carrierPort,
-                ) { port -> bridgeEngine(descriptor, port, tunMtu, udp = false) }
+                    upstreamAuth = carrierAuthFor(crossOuterKind),
+                ) { port ->
+                    bridgeEngine(descriptor, port, tunMtu, udp = false, engineAuth = internalAuth())
+                }
             }
 
             else -> {
                 val patched = runCatching {
                     dev.vexa.vpn.domain.config.XrayJsonBuilder
-                        .withCarrierProxy(config, carrierPort)
+                        .withCarrierProxy(config, carrierPort, carrierAuthFor(crossOuterKind))
                 }.getOrNull()
                 if (patched == null) {
                     VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return
                 }
                 val port = freePairFor(localProxyPort)
-                if (!XrayController.start(ported(patched, port))) {
+                val secured = ported(patched, port)
+                if (secured == null || !XrayController.start(secured, openFrontPort(port))) {
                     VpnManager.onError(coreStartError()); stopEverything(); return
                 }
 
@@ -3503,6 +3942,7 @@ class VexaVpnService : VpnService() {
         private const val PORT_RETRY_MS = 200L
 
         private const val NETWORK_SETTLE_MS = 1_500L
+        private const val REVERIFY_RETRY_MS = 10_000L
         private const val SWAP_POLL_MS = 100L
         private const val SWAP_RETRY_MS = 1_000L
         private const val RETRY_FIRST_MS = 3_000L

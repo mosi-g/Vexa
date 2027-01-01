@@ -112,6 +112,9 @@ fun DnsTunnelSheet(
     var dohTested by remember { mutableStateOf(0) }
     var dohTestTotal by remember { mutableStateOf(0) }
     var dohResults by remember { mutableStateOf<List<DohTestResult>>(emptyList()) }
+    var dohEasyBusy by remember { mutableStateOf(false) }
+    var dohEasyStatus by remember { mutableStateOf<String?>(null) }
+    var dohEasyFailed by remember { mutableStateOf(false) }
     val dohScope = rememberCoroutineScope()
     val dohPlatform = LocalPlatform.current
 
@@ -158,6 +161,61 @@ fun DnsTunnelSheet(
             }
             } finally {
                 dohTesting = false
+            }
+        }
+    }
+
+    // Easy connect, like the core-download DoH setup: one tap
+    // probes every preset (plus any custom lines), picks the
+    // fastest that answers, fills the form and saves/activates
+    // it through onSave. No server picking by hand.
+    fun runDohEasyConnect() {
+        if (dohEasyBusy) return
+        val custom = dohCustomTestUrls.lines().map { it.trim() }
+            .filter { it.startsWith("http", ignoreCase = true) }
+            .map { DohPresets.Server(it.removePrefix("https://").substringBefore('/'), it) }
+        val targets = (DohPresets.SERVERS + custom).distinctBy { it.url }
+        dohEasyBusy = true
+        dohEasyFailed = false
+        dohEasyStatus = null
+        dohTested = 0
+        dohTestTotal = targets.size
+        dohScope.launch {
+            val done = mutableListOf<DohTestResult>()
+            val lock = Mutex()
+            val permits = kotlinx.coroutines.sync.Semaphore(
+                dev.vexa.vpn.core.ProbeLimits.SMALL_BATCH_CONCURRENCY,
+            )
+            try {
+                withContext(Dispatchers.IO) {
+                    targets.map { server ->
+                        async {
+                            val result = permits.withPermit { probeDoh(server) }
+                            lock.withLock { done += result; dohTested = done.size }
+                        }
+                    }.awaitAll()
+                }
+                val best = done.filter { it.ms != null }.minByOrNull { it.ms!! }
+                if (best == null) {
+                    dohEasyFailed = true
+                } else {
+                    dohUrl = best.server.url
+                    if (name.isBlank()) name = best.server.name
+                    dohEasyStatus = best.server.name + "|" + best.ms
+                    onSave(
+                        name.trim().ifBlank { best.server.name },
+                        DnsTunnelProfile(
+                            engine = DnsTunnelProfile.ENGINE_DOH,
+                            domain = "",
+                            publicKey = "",
+                            dnsTransport = DnsTunnelProfile.TRANSPORT_DOH,
+                            resolvers = "",
+                            dohUrl = best.server.url,
+                        ),
+                    )
+                }
+            } finally {
+                dohEasyBusy = false
             }
         }
     }
@@ -292,6 +350,48 @@ fun DnsTunnelSheet(
             }
 
             if (isDoh) {
+                Button(
+                    onClick = { runDohEasyConnect() },
+                    enabled = !dohEasyBusy,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                ) {
+                    if (dohEasyBusy) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            stringResource(Res.string.doh_easy_connecting, dohTested, dohTestTotal),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    } else {
+                        Text(stringResource(Res.string.doh_easy_connect), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text(
+                    stringResource(Res.string.doh_easy_connect_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                dohEasyStatus?.let { status ->
+                    val parts = status.split("|")
+                    Text(
+                        stringResource(
+                            Res.string.doh_easy_connected,
+                            parts.getOrNull(0).orEmpty(),
+                            parts.getOrNull(1)?.toIntOrNull() ?: 0,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (dohEasyFailed) {
+                    Text(
+                        stringResource(Res.string.doh_easy_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 // The DoH profile block: preset server
                 // picker (name + URL), custom URL, custom URLs to test,
                 // import list, Presets/Custom test buttons, the

@@ -56,7 +56,11 @@ class StartPlanner(context: Context) {
 
         data class Ikev2(val remark: String, val profile: Ikev2Profile) : Plan
 
-        data class Failure(val message: String) : Plan
+        data class Failure(
+            val message: String,
+            /** Blocked by the Private DNS gate (see PrivateDnsGate). */
+            val privateDnsBlocked: Boolean = false,
+        ) : Plan
     }
 
     fun planActive(allowProxyOnly: Boolean): Plan = plan(configRepository.activeProfile(), allowProxyOnly)
@@ -64,6 +68,30 @@ class StartPlanner(context: Context) {
     fun plan(chosen: VpnProfile?, allowProxyOnly: Boolean = true): Plan {
         AutoSelect.clearPrepared()
         if (chosen == null) return Plan.Failure(appContext.getString(R.string.select_config_first))
+        // Private DNS gate, before any planning work: strict (or
+        // actively negotiated) Private DNS resolves outside the
+        // TUN, so a TUN session must not start until the user
+        // turns it off or confirms for this session in the app.
+        // Proxy-only plans are exempt (no TUN, no DNS promise);
+        // system IKEv2 is a TUN session and is gated here too.
+        val gateSettings = settingsRepository.settings.value
+        val gateKind = engineKindOf(chosen)
+        val gateProxyOnly = allowProxyOnly &&
+            gateSettings.runMode == RunMode.ProxyOnly &&
+            (gateKind == VpnManager.KIND_XRAY || gateKind in PROXY_ENGINES)
+        val gate = PrivateDnsStatus.decide(appContext, proxyOnly = gateProxyOnly)
+        if (gate is dev.vexa.vpn.domain.config.PrivateDnsGate.Decision.Block) {
+            LogBus.append(
+                "E/Private DNS gate: mode=${gate.snapshot.mode} " +
+                    "active=${gate.snapshot.active} " +
+                    "server=${gate.snapshot.serverName ?: "-"}; " +
+                    "not starting a tunnel whose DNS would bypass it",
+            )
+            return Plan.Failure(
+                appContext.getString(R.string.private_dns_blocked),
+                privateDnsBlocked = true,
+            )
+        }
         val opened = chosen.runnable()
         // aetherShape FIRST: an over-Aether IKEv2 (Windscribe note meta)
         // must be seen as chained before any IKEv2 early-return, or the
@@ -345,6 +373,7 @@ class StartPlanner(context: Context) {
                 clashApiPort = dev.vexa.vpn.core.LocalPortPicker.pickRandom(),
                 lan = s.lanShare(lanListenAddresses(s)),
                 logLevel = s.logLevel.value,
+                ipv6Enabled = s.enableIpv6,
             ).json
         }
         profile.sshSettings()?.let {
@@ -521,10 +550,11 @@ class StartPlanner(context: Context) {
         onion: Boolean = false,
         udp: Boolean = false,
         egress: XrayJsonBuilder.EngineEgress? = null,
+        engineAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
     ): String {
         val settings = settingsRepository.settings.value
         return XrayJsonBuilder.buildEngineFront(
-            XrayJsonBuilder.EngineFront(enginePort, onion, udp, egress),
+            XrayJsonBuilder.EngineFront(enginePort, onion, udp, egress, engineAuth),
             LocalProxy.SOCKS_PORT,
             settings.buildOptions(GeoAssetsRepository(appContext).allPresent()),
             settings.engineRemoteDns(),

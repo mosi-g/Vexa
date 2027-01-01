@@ -276,6 +276,11 @@ class DohPinnedDownloader(private val lastGoodProvider: String?) {
             endpointIdentificationAlgorithm = "HTTPS"
         }
         tls.startHandshake()
+        // SPKI pin consumer for the raw path (inactive until
+        // verified pins ship in SpkiPins; NSC cannot see raw
+        // sockets). Keyed by the logical host, so SNI-less DoH
+        // providers (cloudflare-dns.com / dns.google) are covered.
+        dev.vexa.vpn.data.net.SpkiPinCheck.check(host, tls)
         val request = buildString {
             append("GET ").append(path).append(" HTTP/1.1\r\n")
             append("Host: ").append(verifyName).append("\r\n")

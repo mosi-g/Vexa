@@ -5,6 +5,18 @@ Only the headline security changes of each version are listed here.
 
 ## Unreleased
 
+- توکن سوکت داخلی همیشه فعال است: Firefox/SSH احراز می‌شوند، Tor فقط
+  روی سوکت یونیکس خصوصی پشت پل احرازشده است، carrier و sidecar و
+  probe توکن می‌خواهند، پورت‌های قابل‌پیش‌بینی تصادفی شدند و
+  secure* روی همه‌ی inboundهای loopback fail-closed است. RoutePlan
+  یکپارچه برای اتصال/پینگ/UI با برچسب قانون مستقیم. Internal socket
+  token always on: Firefox/SSH authenticate, Tor is unix-socket-only
+  behind an authenticated bridge, carrier/sidecar/probe demand the
+  token, predictable ports randomized, secure* fail-closed on every
+  loopback inbound. Unified RoutePlan for connect/ping/UI with
+  direct-rule labeling. Per-core phase-B skips are documented in
+  docs/LOCAL_PROXY_AUTH.md; no unsupported key is injected.
+
 - پروکسی محلی در حالت فقط پروکسی هم رمز می‌خواهد (پیش‌فرض روشن، رمز در
   تنظیمات قابل دیدن و بازسازی)؛ شنونده‌های پشتی Tor/Geph/Lantern/Psiphon/
   Aether فقط loopback و با پورت موقت‌اند و رمز SOCKS اشتراک محلی با

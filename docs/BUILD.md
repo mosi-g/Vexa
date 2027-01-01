@@ -16,8 +16,8 @@ GRADLE_USER_HOME="$(mktemp -d)" ./gradlew --no-daemon --no-build-cache \
 The throwaway `GRADLE_USER_HOME` is what makes it truly clean: the wrapper
 distribution, dependency cache, daemon state and build cache all start
 empty, so nothing can be silently reused from a previous build. The debug
-APK lands at `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
-(arm64-v8a only, as always). Without a local `app/debug.keystore`, AGP's
+APKs land at `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
+and `app-armeabi-v7a-debug.apk` (both ABI splits, as always). Without a local `app/debug.keystore`, AGP's
 default debug signing applies; CI generates an ephemeral keystore per run
 instead of keeping one in the repo.
 
@@ -28,17 +28,21 @@ No engine core is bundled in the APK; only the geo routing data is
 (XTLS/Xray-core), sing-box (SagerNet/sing-box), Tor (torproject.org),
 Geph, Lantern/radiance, Aether, OpenConnect, hev-socks5-tunnel,
 zeptun, Rakhsh (vendored `native/`), dnscore/CottenDNS and the geo
-data -- is built for android/arm64-v8a from its own upstream source
-by `tools/build-cores.sh` and published as one zip per core plus
-`cores-manifest.json` (id/version/sha256/size/fileName/kind) and its
-Ed25519 signature `cores-manifest.json.sig` to the
+data -- is built for android/arm64-v8a AND armeabi-v7a
+(`CORES_ABI=armeabi-v7a`; Aether is arm64-only and excluded from
+the 32-bit set) from its own upstream source
+by `tools/build-cores.sh` and published as one zip per core per ABI
+plus one signed manifest per ABI (`cores-manifest.json` /
+`cores-manifest-armeabi-v7a.json`, each with a detached Ed25519
+`<manifest>.sig`; the app fetches only its own ABI's manifest) to the
 `cores` release by `.github/workflows/cores.yml`. That workflow runs
 weekly and on demand, compares the latest upstream version of each
 core with the published manifest, and publishes nothing when nothing
 is newer (`force` input rebuilds anyway).
 
 ```sh
-bash tools/build-cores.sh --list          # core ids
+bash tools/build-cores.sh --list          # core ids (arm64-v8a)
+CORES_ABI=armeabi-v7a bash tools/build-cores.sh --list   # 32-bit set (no aether)
 bash tools/build-cores.sh --resolve       # latest upstream versions, no build
 bash tools/build-cores.sh xray geo        # build a subset into build/cores-dist/
 ```
@@ -61,20 +65,43 @@ refused and no core is downloaded from it — there is no fallback.
 Cores already installed keep working; only new downloads/updates
 need a signed manifest.
 
-The private key exists **only** as the GitHub Actions secret
-`CORES_MANIFEST_SIGNING_KEY`. It is never committed, never in the
-APK, and never in a release. Without the secret the workflow stops
-in its first job with a clear error and publishes nothing; with a
-secret whose public half is not the pinned key, the sign step fails
-before anything is uploaded. Only the publish job (and the
-presence-only first job) ever see the secret — the check/build jobs
-that run upstream build code do not.
+Two keys are pinned during the rotation overlap
+(`PINNED_PUBLIC_KEY_BASE64` = `vexa-cores-1`,
+`PINNED_PUBLIC_KEY_2_BASE64` = `vexa-cores-2`, currently
+`dAfc2E7eInh9evlf+HI428Mdht3BeJhqjEpd40pNxJ0=`): a manifest signed by either key, or by both, verifies.
+The private keys exist **only** as the GitHub Actions secrets
+`CORES_MANIFEST_SIGNING_KEY` and `CORES_MANIFEST_SIGNING_KEY_2`.
+They are never committed, never in the APK, and never in a release.
+With neither secret the workflow stops in its first job and
+publishes nothing; with a secret whose public half is not its
+pinned key, the sign step fails before anything is uploaded. Only
+the publish job (and the presence-only first job) ever see the
+secrets — the check/build jobs that run upstream build code do not.
 
-### Putting the secret in place (maintainer, once)
+Signature file forms: key 1 alone writes the legacy one-line
+base64 `.sig` (older apps read it). Once the second secret is
+present the file becomes an envelope, one
+`keyId=<id> sig=<base64>` line per key — only apps pinning both
+keys read that, so the order matters: **ship the two-key app
+first, then add `CORES_MANIFEST_SIGNING_KEY_2`**, let dual-signed
+manifests publish for an overlap window, and only then retire
+key 1 (remove its secret; a later app release drops its pin).
+Retiring a key before the overlap ships bricks core downloads
+for every app that only trusts that key.
+
+Inside the signed manifest, `sequence` (monotonic, stamped by
+build-cores.sh) refuses rolled-back manifests once a newer one
+was accepted, and `minSecureVersion` (lowest allowed app
+versionCode, 0 = any; stamp via
+`CORES_MANIFEST_MIN_SECURE_VERSION`) can force an app upgrade
+before new cores download. Both are covered by the signature.
+
+### Putting the secrets in place (maintainer, once each)
 
 1. Open the repository on GitHub → **Settings → Secrets and
    variables → Actions → New repository secret**.
-2. Name: `CORES_MANIFEST_SIGNING_KEY`
+2. Name: `CORES_MANIFEST_SIGNING_KEY` (and, after the two-key app
+   ships, `CORES_MANIFEST_SIGNING_KEY_2`).
 3. Value: the whole Ed25519 private key in PEM form, including the
    `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----`
    lines.
@@ -95,16 +122,12 @@ openssl pkey -in cores-manifest-signing-key.pem -pubout -outform DER \
 
 Keep the `.pem` file out of the repository (it is the secret value;
 delete the local copy once the secret is stored, or keep it in a
-password manager). To rotate: generate a new pair, put the new
-private key in the secret, replace `PINNED_PUBLIC_KEY_BASE64` in
-`CoreManifestSignature.kt` (and the copy in this section) with the
-new public half, ship an app update with the new pin, and only then
-re-run `cores-update` with `force`. Apps with the old pin refuse
-manifests signed with the new key and vice versa, so the order
-matters: publish the app first, then the newly signed manifest.
-If the private key is ever exposed, treat it as compromised and
-rotate exactly this way; there is no revocation list, the pin in
-the shipped app is the trust anchor.
+password manager). To rotate beyond the current overlap: generate
+a new pair into the *other* slot, ship an app pinning it alongside
+the live key, add its secret, dual-sign for a window, then retire
+the old slot as above. If a private key is ever exposed, treat it
+as compromised and rotate exactly this way; there is no revocation
+list, the pins in the shipped app are the trust anchor.
 
 ## Geo data pins (SHA-256)
 
@@ -143,7 +166,7 @@ Tests live in `app/src/androidTest/` (launch smoke, onboarding-skip flow,
 package/manifest contract). They need no network, account, server config or
 VPN consent, and deliberately never tap Connect.
 
-The problem: Vexa ships an **arm64-v8a split APK only**, while GitHub-hosted
+The problem: Vexa ships **ARM split APKs only** (arm64-v8a + armeabi-v7a), while GitHub-hosted
 CI runners are x86_64 and their Android emulator needs an x86_64 system
 image. An x86_64 emulator cannot install the arm64 APK
 (`INSTALL_FAILED_NO_MATCHING_ABIS`), and there is no GitHub-hosted arm64
@@ -241,9 +264,15 @@ resulting diff before committing):
 
 ## Release signing-certificate pin
 
-The app can warn when it was signed with an unexpected certificate
-(DeviceIntegrity). The real release fingerprint is not committed
-yet; inject it at build time (comma-separated for rotation):
+The app warns when it was signed with an unexpected certificate
+(DeviceIntegrity). The pin is **mandatory for release packaging**:
+`assembleRelease` / `bundleRelease` / `packageRelease` /
+`installRelease` fail in `app/build.gradle.kts` when
+`-Pvexa.releaseCertSha256` is missing, empty, or malformed, so a
+release can no longer silently ship with the check inert. Debug
+builds and release compile/test/lint tasks are unaffected. The
+fingerprint is a public value supplied at build time (comma-
+separated for rotation), not committed:
 
 ```sh
 keytool -list -v -keystore release.keystore -alias <alias>   # SHA256 line
@@ -251,19 +280,34 @@ keytool -list -v -keystore release.keystore -alias <alias>   # SHA256 line
   -Pvexa.releaseCertSha256=AA:BB:...   # colons optional
 ```
 
-Empty (the default) disables the check; debug builds are never
-flagged. Once the fingerprint is recorded here, bake it into the
-release workflow invocation so every release build carries it.
+CI: `release-android.yml` reads the `VEXA_RELEASE_CERT_SHA256`
+repository **variable** (Settings → Secrets and variables →
+Actions → Variables; it is not a secret) and fails before building
+when it is unset. The maintainer must set it once from the real
+release certificate; until then release packaging refuses, by
+design. Debug builds are never flagged.
 
 ## SPKI pins
 
-No SPKI pins ship yet (SpkiPins.kt): a pin that was not verified
-against the live service bricks the connection on key rotation.
-To enable for api.github.com / cloudflare-dns.com / dns.google:
-verify primary + backup pins from a trusted network (command in
-SpkiPins.kt), add both with an expiry to SpkiPins.PINS and to a
-`<pin-set>` in network_security_config.xml, and rotate before
-expiry. Never pin user-entered hosts.
+Wiring is live, pins are **not yet active**: `SpkiPins.PINS` is
+empty because no pin has been verified against the live services
+from a trusted network yet, and an unverified pin bricks the
+connection on key rotation. (Pins taken behind a TLS-intercepting
+proxy are the proxy's, not the service's — never record those.)
+Consumers already enforce `SpkiPins.verify` after the handshake
+on the raw TLS paths the Network Security Config cannot see
+(DoH pinned download, SOCKS raw HTTP, DNS-over-TLS; see
+`SpkiPinCheck`), so activation is only recording values:
+
+1. From a trusted network, for api.github.com /
+   cloudflare-dns.com / dns.google, take the leaf SPKI as primary
+   and the issuing-CA SPKI as backup (commands in SpkiPins.kt).
+2. Add both per host to `SpkiPins.PINS`, set `SpkiPins.EXPIRY`
+   (≤ 12 months), and mirror the identical pins into a
+   `<pin-set expiration="yyyy-MM-dd">` per host in
+   `network_security_config.xml` (platform-stack mirror).
+3. Rotate before expiry; the CA backup pin covers leaf renewals.
+   Never pin user-entered hosts.
 
 ## Cores manifest freshness (anti-replay)
 

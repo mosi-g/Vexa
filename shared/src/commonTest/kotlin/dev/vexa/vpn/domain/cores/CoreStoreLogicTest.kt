@@ -87,6 +87,45 @@ class CoreStoreLogicTest {
     }
 
     @Test
+    fun armv7ManifestParsesOnlyForArmv7() {
+        val json = manifestJson(
+            itemJson(asset = "xray-1.2.3-android-armeabi-v7a.zip"),
+            abi = "armeabi-v7a",
+        )
+        assertEquals(
+            1,
+            CoreManifestParser.parse(json, CoreManifest.ABI_ARMV7).items.size,
+        )
+        assertTrue(
+            CoreManifestParser.parse(json, CoreManifest.ABI_ARM64).items.isEmpty(),
+        )
+    }
+
+    @Test
+    fun deviceAbiAndManifestAssetPerAbi() {
+        // 64-bit phone: arm64 first, historical manifest name.
+        assertEquals(
+            "arm64-v8a",
+            CoreManifest.deviceAbi(listOf("arm64-v8a", "armeabi-v7a", "armeabi")),
+        )
+        assertEquals("cores-manifest.json", CoreManifest.manifestAsset("arm64-v8a"))
+        // 32-bit phone (Huawei Y7 Prime 2019): armeabi-v7a only.
+        assertEquals(
+            "armeabi-v7a",
+            CoreManifest.deviceAbi(listOf("armeabi-v7a", "armeabi")),
+        )
+        assertEquals(
+            "cores-manifest-armeabi-v7a.json",
+            CoreManifest.manifestAsset("armeabi-v7a"),
+        )
+        assertNull(CoreManifest.deviceAbi(listOf("x86_64")))
+        // Aether never exists on armeabi-v7a; everything else does.
+        assertTrue(!CoreManifest.coreAvailableOn("aether", "armeabi-v7a"))
+        assertTrue(CoreManifest.coreAvailableOn("aether", "arm64-v8a"))
+        assertTrue(CoreManifest.coreAvailableOn("xray", "armeabi-v7a"))
+    }
+
+    @Test
     fun parseDropsUnsafeItemsKeepsGoodOnes() {
         val manifest = CoreManifestParser.parse(
             manifestJson(

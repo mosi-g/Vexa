@@ -144,3 +144,47 @@ object ExitVerification {
         return Decision.Verified(observed)
     }
 }
+
+/**
+ * Re-verification of an already-connected session after its exit
+ * may have changed underneath it: an auto-select member switch, or
+ * an underlying-network change. Traffic is already flowing during
+ * the probe (there is no bridge left to withhold), so this is
+ * detect-and-close, not a hold: the window between the switch and
+ * the decision is documented, and a bad decision closes it by
+ * holding traffic on the kill-switch TUN.
+ *
+ * A definite mismatch (wrong pinned country, exit equals the
+ * direct IP) closes immediately. An unverifiable probe is weaker
+ * evidence — the lookup service may be briefly unreachable through
+ * a healthy tunnel — so it is retried a bounded number of times
+ * with the user warned, and only then treated as a failure. It is
+ * never silently ignored: a session whose exit cannot be observed
+ * does not stay Connected on trust.
+ */
+object ExitReverification {
+
+    /** Total probes before an unverifiable exit closes the session. */
+    const val MAX_ATTEMPTS = 3
+
+    enum class Trigger { AutoSelectSwitch, NetworkChange }
+
+    enum class Action {
+        /** Exit observed and acceptable; session continues. */
+        Continue,
+
+        /** Unverifiable so far; probe again after a pause. */
+        Retry,
+
+        /** Definite mismatch, or unverifiable for good: hold/stop. */
+        Close,
+    }
+
+    fun actionFor(decision: ExitVerification.Decision, attempt: Int): Action =
+        when (decision) {
+            is ExitVerification.Decision.Verified -> Action.Continue
+            is ExitVerification.Decision.Mismatch -> Action.Close
+            is ExitVerification.Decision.Unverifiable ->
+                if (attempt < MAX_ATTEMPTS) Action.Retry else Action.Close
+        }
+}

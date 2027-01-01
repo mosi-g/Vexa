@@ -59,6 +59,10 @@ object XrayConfigTransform {
         val socksPort: Int?,
         /** StatsService API port, when injected. */
         val apiPort: Int?,
+        /** Token securing the inbounds this transform created
+         *  (probe, sidecar detour) and any loopback inbound the
+         *  config carried without accounts. */
+        val internalAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials,
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -70,6 +74,15 @@ object XrayConfigTransform {
         withStatsApi: Boolean = true,
         ensureSocksInbound: Boolean = false,
         logLevelOverride: String? = null,
+        // Fresh per process by default: internal inbounds created
+        // here (probe, sidecar, detour) always demand a token.
+        internalAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials =
+            dev.vexa.vpn.domain.config.InternalSocketAuth.fresh(),
+        // The one deliberate open inbound: the user-facing
+        // proxy-only front (+1 HTTP twin) with its password
+        // turned off by the user. Everything else loopback is
+        // secured or the transform throws.
+        openInboundPort: Int? = null,
     ): Result {
         val root = runCatching { json.parseToJsonElement(configJson) as? JsonObject }
             .getOrNull() ?: throw IllegalArgumentException("xray config is not a JSON object")
@@ -145,7 +158,13 @@ object XrayConfigTransform {
                             put("port", detourPort)
                             put("protocol", "socks")
                             putJsonObject("settings") {
-                                put("auth", "noauth")
+                                put("auth", "password")
+                                putJsonArray("accounts") {
+                                    add(buildJsonObject {
+                                        put("user", internalAuth.user)
+                                        put("pass", internalAuth.pass)
+                                    })
+                                }
                                 put("udp", true)
                             }
                         }
@@ -163,6 +182,7 @@ object XrayConfigTransform {
                         configJson = sidecarConfig(
                             fragment, use, socksPort, detourPort,
                             logLevel = effectiveLogLevel(root, logLevelOverride),
+                            internalAuth = internalAuth,
                         ),
                         socksPort = socksPort,
                     )
@@ -174,6 +194,8 @@ object XrayConfigTransform {
                         putJsonObject("settings") {
                             put("address", "127.0.0.1")
                             put("port", socksPort)
+                            put("user", internalAuth.user)
+                            put("pass", internalAuth.pass)
                         }
                         // Keep sockopt (mark, tcpFastOpen, …) minus the
                         // dialer, which the sidecar detour now handles.
@@ -205,8 +227,18 @@ object XrayConfigTransform {
         check(newOutbounds.isNotEmpty()) { "xray config has no usable outbound" }
 
         // --- inbounds / socks port / stats API -----------------------
-        val inbounds = (root["inbounds"] as? JsonArray)
-            ?.mapNotNull { it as? JsonObject }.orEmpty().toMutableList()
+        // Last gate before the core starts: every loopback inbound
+        // the config carries is authenticated (its own accounts,
+        // the front pair the service applied, or the internal
+        // token here), the deliberate open proxy-only front aside.
+        // A loopback inbound that cannot be authenticated throws
+        // instead of starting open.
+        val rawInbounds = (root["inbounds"] as? JsonArray).orEmpty()
+        val inbounds = rawInbounds.map { element ->
+            val inbound = element as? JsonObject
+                ?: throw IllegalArgumentException("xray config has a non-object inbound")
+            secureInbound(inbound, internalAuth, openInboundPort)
+        }.toMutableList()
         var socksPort = inbounds.firstOrNull {
             (it["protocol"] as? JsonPrimitive)?.contentOrNull?.lowercase() == "socks"
         }?.let { (it["port"] as? JsonPrimitive)?.intOrNull }
@@ -218,7 +250,13 @@ object XrayConfigTransform {
                 put("port", socksPort)
                 put("protocol", "socks")
                 putJsonObject("settings") {
-                    put("auth", "noauth")
+                    put("auth", "password")
+                    putJsonArray("accounts") {
+                        add(buildJsonObject {
+                            put("user", internalAuth.user)
+                            put("pass", internalAuth.pass)
+                        })
+                    }
                     put("udp", true)
                 }
             }
@@ -333,7 +371,80 @@ object XrayConfigTransform {
                 root["policy"]?.let { put("policy", it) }
             }
         }
-        return Result(out.toString(), sidecars, socksPort, apiPort)
+        return Result(out.toString(), sidecars, socksPort, apiPort, internalAuth)
+    }
+
+    /**
+     * One existing inbound, authenticated or refused. Mirrors
+     * LocalProxyAuth.secureXray for configs that reach the core
+     * without the service securing them first (probe configs,
+     * imported shapes): loopback/listen-less socks/mixed/http
+     * without accounts gain the internal token and a loopback
+     * bind; already-authenticated, LAN, tun and unix-socket
+     * inbounds pass; the deliberate open front passes; anything
+     * else on loopback throws.
+     */
+    private fun secureInbound(
+        inbound: JsonObject,
+        internalAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials,
+        openInboundPort: Int?,
+    ): JsonObject {
+        val protocol = (inbound["protocol"] as? JsonPrimitive)
+            ?.contentOrNull?.lowercase()
+            ?: throw IllegalArgumentException("xray inbound has no protocol")
+        val listen = (inbound["listen"] as? JsonPrimitive)?.contentOrNull
+        val port = (inbound["port"] as? JsonPrimitive)?.intOrNull
+            ?: (inbound["port"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+        val loopback = listen.isNullOrBlank() ||
+            dev.vexa.vpn.domain.config.ImportedListeners.isLoopback(listen)
+        if (protocol == "tun" || !loopback) return inbound
+        if (listen != null && (listen.trim().startsWith("/") ||
+                listen.trim().startsWith("@"))
+        ) {
+            return inbound
+        }
+        if (openInboundPort != null &&
+            (port == openInboundPort || port == openInboundPort + 1) &&
+            protocol in setOf("socks", "mixed", "http")
+        ) {
+            return JsonObject(inbound + ("listen" to JsonPrimitive("127.0.0.1")))
+        }
+        if (protocol !in setOf("socks", "mixed", "http")) {
+            throw IllegalArgumentException(
+                "loopback $protocol inbound cannot be authenticated; refusing to start it open",
+            )
+        }
+        val settings = inbound["settings"] as? JsonObject ?: JsonObject(emptyMap())
+        val accounts = settings["accounts"] as? JsonArray
+        val authenticated = accounts?.any { account ->
+            val obj = account as? JsonObject
+            val user = (obj?.get("user") as? JsonPrimitive)?.contentOrNull
+            val pass = (obj?.get("pass") as? JsonPrimitive)?.contentOrNull
+            !user.isNullOrBlank() && !pass.isNullOrBlank()
+        } == true
+        if (authenticated) return inbound
+        val newAccounts = buildJsonArray {
+            add(buildJsonObject {
+                put("user", internalAuth.user)
+                put("pass", internalAuth.pass)
+            })
+        }
+        val newSettings = if (protocol == "http") {
+            JsonObject(settings + ("accounts" to newAccounts))
+        } else {
+            JsonObject(
+                settings + mapOf(
+                    "auth" to JsonPrimitive("password"),
+                    "accounts" to newAccounts,
+                ),
+            )
+        }
+        return JsonObject(
+            inbound + mapOf(
+                "listen" to JsonPrimitive("127.0.0.1"),
+                "settings" to newSettings,
+            ),
+        )
     }
 
     private fun policyWithOutboundStats(policy: JsonObject?): JsonObject = buildJsonObject {
@@ -393,6 +504,8 @@ object XrayConfigTransform {
         socksPort: Int,
         detourPort: Int?,
         logLevel: String = "warning",
+        internalAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials =
+            dev.vexa.vpn.domain.config.InternalSocketAuth.fresh(),
     ): String {
         val fragment = dev.vexa.vpn.domain.config.SingBoxLegacy.migrate(rawFragment)
         fun tagOf(o: JsonObject) = (o["tag"] as? JsonPrimitive)?.contentOrNull
@@ -442,6 +555,8 @@ object XrayConfigTransform {
                 put("tag", DETOUR_TAG)
                 put("server", "127.0.0.1")
                 put("server_port", detourPort)
+                put("username", internalAuth.user)
+                put("password", internalAuth.pass)
             }
             newEndpoints = patched(endpoints)
         }
@@ -464,6 +579,12 @@ object XrayConfigTransform {
                     put("tag", "vexa-sidecar-in")
                     put("listen", "127.0.0.1")
                     put("listen_port", socksPort)
+                    putJsonArray("users") {
+                        add(buildJsonObject {
+                            put("username", internalAuth.user)
+                            put("password", internalAuth.pass)
+                        })
+                    }
                 })
             }
             if (newOutbounds.isNotEmpty()) put("outbounds", JsonArray(newOutbounds))

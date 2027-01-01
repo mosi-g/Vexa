@@ -43,6 +43,13 @@
     <string name="switch_not_started">Server switch was not started; the previous connection was kept.</string>
     <string name="exit_equals_direct">Exit verification failed: the tunnel exit is your direct IP, so traffic would not be protected. The connection was not accepted.</string>
     <string name="exit_unverifiable">Exit verification failed: the tunnel exit could not be confirmed. The connection was not accepted.</string>
+    <string name="private_dns_blocked">Private DNS is on, so name lookups would bypass the tunnel. Turn Private DNS off in Android settings, or open Vexa and confirm connecting anyway for this session.</string>
+    <string name="private_dns_title">Private DNS would bypass the tunnel</string>
+    <string name="private_dns_body">Android Private DNS resolves names outside the VPN, so your lookups would leak even while connected. Turn Private DNS off, or connect anyway for this session only — Vexa will ask again next time.</string>
+    <string name="private_dns_open_settings">Open settings</string>
+    <string name="private_dns_connect_anyway">Connect anyway (this session)</string>
+    <string name="exit_reverify_failed">Exit re-verification failed after the exit changed, so traffic is being held instead of leaving unprotected.</string>
+    <string name="exit_reverify_unverifiable">The tunnel exit could not be re-confirmed yet; checking again. Traffic is held if it stays unconfirmed.</string>
     <string name="notif_chip_connecting">Connecting</string>
     <string name="notif_chip_on">On</string>
     <string name="notif_chip_off">Off</string>
@@ -157,4 +164,7 @@
     <string name="chain_dns_invalid_title">Invalid DNS entry</string>
     <string name="chain_dns_invalid_body">Enter an IP address (for example 9.9.9.9) or an https DoH URL. Invalid entries are ignored and a safe default is used instead, so queries never leak outside the tunnel.</string>
     <string name="engine_connect_timeout">%1$s could not finish connecting in time. Check the network, or try another server.</string>
+    <string name="seal_failed_title">Could not seal your data</string>
+    <string name="seal_failed_body">Vexa could not encrypt data with this device\'s key, so nothing was saved in plain form. Your previous data is untouched. Restart the app to retry; if it keeps happening, export a .vexa backup before clearing app data.</string>
+    <string name="seal_failed_detail">Failed item: %1$s</string>
 </resources>

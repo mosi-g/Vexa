@@ -25,16 +25,20 @@ object FrontCore {
         get() = core?.isRunning ?: false
 
     @Synchronized
-    fun start(context: Context, configJson: String): Boolean {
+    fun start(
+        context: Context,
+        configJson: String,
+        openInboundPort: Int? = null,
+    ): Boolean {
         if (!XrayController.coreSupported) {
-            lastError = "Xray core is arm64-only and cannot run under x86_64 translation"
+            lastError = "Xray core is ARM-only and cannot run under x86_64 translation"
             return false
         }
         CoreStore.ensure(context)
         val proc = core ?: XrayProcessCore(context.applicationContext, "front") {
             onLost?.invoke()
         }.also { core = it }
-        val ok = proc.start(configJson)
+        val ok = proc.start(configJson, openInboundPort = openInboundPort)
         lastError = if (ok) null else proc.lastError
         return ok
     }

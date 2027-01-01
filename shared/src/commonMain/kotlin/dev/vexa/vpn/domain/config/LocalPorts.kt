@@ -1,5 +1,16 @@
 package dev.vexa.vpn.domain.config
 
+/**
+ * Well-known local ports. Only the user-facing front
+ * ([XRAY_SOCKS]/[XRAY_HTTP], or the user's chosen local proxy
+ * port) and LAN sharing ([LAN_SOCKS]) still bind fixed ports.
+ * Every internal hop (SSH, DNS tunnel, MasterDNS, Tor proxy,
+ * chain carrier, Aether egress, Lantern, Geph, Firefox, Rakhsh)
+ * binds a random/ephemeral port and, where the core supports
+ * it, demands the internal socket token; these constants remain
+ * as reserved ranges so a user-chosen port cannot collide with
+ * the historical slots.
+ */
 object LocalPorts {
     const val XRAY_SOCKS = 10808
 
@@ -35,7 +46,7 @@ object LocalPorts {
     const val LANTERN = 10920
     const val LANTERN_HTTP = 10921
 
-    // 10930 is Rakhsh's slot in VexaVpnService; Geph sits clear of it.
+    // 10930 was Rakhsh's slot; it binds a random port now.
     const val GEPH = 10940
     const val GEPH_HTTP = 10941
 

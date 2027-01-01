@@ -43,6 +43,13 @@
     <string name="switch_not_started">تعویض سرور شروع نشد؛ اتصال قبلی حفظ شد.</string>
     <string name="exit_equals_direct">بررسی خروجی ناموفق بود: خروجی تونل همان IP مستقیم شماست و ترافیک محافظت نمی‌شد. اتصال پذیرفته نشد.</string>
     <string name="exit_unverifiable">بررسی خروجی ناموفق بود: خروجی تونل تأیید نشد. اتصال پذیرفته نشد.</string>
+    <string name="private_dns_blocked">Private DNS روشن است و جست‌وجوی نام‌ها از کنار تونل رد می‌شود. آن را در تنظیمات اندروید خاموش کنید، یا Vexa را باز کنید و اتصال را فقط برای همین نشست تأیید کنید.</string>
+    <string name="private_dns_title">Private DNS از کنار تونل رد می‌شود</string>
+    <string name="private_dns_body">Private DNS اندروید نام‌ها را بیرون از VPN حل می‌کند و جست‌وجوهای شما حتی هنگام اتصال نشت می‌کند. آن را خاموش کنید، یا فقط برای همین نشست وصل شوید؛ دفعه‌ی بعد دوباره پرسیده می‌شود.</string>
+    <string name="private_dns_open_settings">باز کردن تنظیمات</string>
+    <string name="private_dns_connect_anyway">اتصال بااین‌حال (همین نشست)</string>
+    <string name="exit_reverify_failed">بررسی دوباره‌ی خروجی بعد از تغییر خروجی ناموفق بود؛ ترافیک نگه داشته شد تا بدون محافظت خارج نشود.</string>
+    <string name="exit_reverify_unverifiable">خروجی تونل هنوز دوباره تأیید نشده است؛ دوباره بررسی می‌شود. اگر تأیید نشود، ترافیک نگه داشته می‌شود.</string>
     <string name="notif_chip_connecting">اتصال</string>
     <string name="notif_chip_on">روشن</string>
     <string name="notif_chip_off">خاموش</string>
@@ -152,4 +159,7 @@
     <string name="chain_dns_invalid_title">ورودی DNS نامعتبر</string>
     <string name="chain_dns_invalid_body">یک آی‌پی (مثلاً 9.9.9.9) یا آدرس https برای DoH وارد کنید. ورودی نامعتبر نادیده گرفته می‌شود و پیش‌فرض امن به کار می‌رود تا پرس‌وجوها بیرون تونل نشت نکنند.</string>
     <string name="engine_connect_timeout">%1$s نتوانست به‌موقع اتصالش را کامل کند. شبکه را بررسی کنید یا سرور دیگری را امتحان کنید.</string>
+    <string name="seal_failed_title">مهر داده‌ها انجام نشد</string>
+    <string name="seal_failed_body">وکسا نتوانست داده‌ها را با کلید این دستگاه رمز کند، پس هیچ‌چیز به‌صورت خام ذخیره نشد و داده‌های قبلی‌ات دست‌نخورده ماندند. برای تلاش دوباره اپ را ببند و باز کن؛ اگر باز هم تکرار شد، پیش از پاک‌کردن دادهٔ اپ از بکاپ .vexa خروجی بگیر.</string>
+    <string name="seal_failed_detail">مورد ناموفق: %1$s</string>
 </resources>

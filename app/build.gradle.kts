@@ -78,11 +78,38 @@ android {
             // Release signing-cert pin, injected at build time:
             //   -Pvexa.releaseCertSha256=<hex>[,<hex>...]
             // (SHA-256 of the release signing certificate, colons
-            // optional). Empty = pin check disabled. The real
-            // fingerprint is deliberately not committed until the
-            // maintainer records it; see docs/BUILD.md.
+            // optional). Mandatory for release packaging: a release
+            // APK/AAB built without it would ship with the cert-pin
+            // check silently inert, so assemble/bundle/package/
+            // installRelease fail here when it is missing, empty,
+            // or malformed. Debug builds and release compile/test/
+            // lint tasks are unaffected. The fingerprint itself is
+            // a public value but is supplied by the maintainer /
+            // CI variable, not committed; see docs/BUILD.md.
             val certPins = providers.gradleProperty("vexa.releaseCertSha256")
                 .orNull.orEmpty()
+            val packagingRelease = gradle.startParameter.taskNames.any { task ->
+                val name = task.substringAfterLast(':')
+                Regex("(?i)^(assemble|bundle|package|install).*release.*$")
+                    .matches(name)
+            }
+            if (packagingRelease) {
+                val entries = certPins.split(',', ' ', ';', '\n')
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                val valid = entries.isNotEmpty() && entries.all {
+                    it.replace(":", "").lowercase()
+                        .matches(Regex("[0-9a-f]{64}"))
+                }
+                require(valid) {
+                    "Release build refused: -Pvexa.releaseCertSha256 is " +
+                        "missing, empty, or malformed. Pass the SHA-256 " +
+                        "fingerprint of the release signing certificate " +
+                        "(hex, colons optional, comma-separated for " +
+                        "rotation), e.g. ./gradlew :app:assembleRelease " +
+                        "-Pvexa.releaseCertSha256=AA:BB:... " +
+                        "(docs/BUILD.md, \"Release signing-certificate pin\")."
+                }
+            }
             buildConfigField(
                 "String", "RELEASE_CERT_SHA256",
                 "\"" + certPins.replace("\\", "").replace("\"", "") + "\"",
@@ -130,7 +157,11 @@ android {
         abi {
             isEnable = !buildingBundle && !emulatorTestBuild
             reset()
-            include("arm64-v8a")
+            // arm64-v8a (modern phones) + armeabi-v7a (32-bit
+            // devices such as Huawei Y7 Prime 2019, Android 8.1).
+            // Cores are NOT bundled; each split downloads its own
+            // ABI's cores-manifest (CoreStore.deviceAbi).
+            include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = false
         }
     }

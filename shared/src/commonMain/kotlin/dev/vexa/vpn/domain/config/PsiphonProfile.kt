@@ -171,7 +171,11 @@ object PsiphonConfigBuilder {
             ?.jsonPrimitive?.contentOrNull?.toIntOrNull()
     }.getOrNull()?.takeIf { it in 1..65535 }
 
-    fun withUpstreamProxy(configJson: String, socksPort: Int): String {
+    fun withUpstreamProxy(
+        configJson: String,
+        socksPort: Int,
+        auth: LocalProxyAuth.Credentials? = null,
+    ): String {
         val root = Json.parseToJsonElement(configJson).jsonObject
         val filtered = (root["LimitTunnelProtocols"] as? JsonArray)
             ?.mapNotNull { it.jsonPrimitive.contentOrNull }
@@ -179,7 +183,11 @@ object PsiphonConfigBuilder {
             .orEmpty()
         return buildJsonObject {
             root.forEach { (k, v) -> if (k != "LimitTunnelProtocols") put(k, v) }
-            put("UpstreamProxyURL", "socks5://127.0.0.1:$socksPort")
+            // Userinfo carries the internal token when the carrier
+            // demands it (cross-chain Xray/SSH/Firefox/Tor outer);
+            // the token alphabet needs no URL escaping.
+            val userinfo = auth?.let { "${it.user}:${it.pass}@" }.orEmpty()
+            put("UpstreamProxyURL", "socks5://$userinfo" + "127.0.0.1:$socksPort")
             if (filtered.isNotEmpty()) putJsonArray("LimitTunnelProtocols") { filtered.forEach { add(it) } }
         }.toString()
     }

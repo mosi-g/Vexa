@@ -7,7 +7,8 @@ import java.io.File
  * How downloaded cores run:
  *  - EXEC cores are PIE executables in filesDir, which is mounted
  *    noexec for direct execve on modern Android. They run through
- *    the system linker: `/system/bin/linker64 <path> <args…>`.
+ *    the system linker: `/system/bin/linker64 <path> <args…>` on
+ *    arm64, `/system/bin/linker <path> <args…>` on armeabi-v7a.
  *  - JNI cores load with System.load from the store, under
  *    [CoreStore]'s crash marker / quarantine.
  *  - LD_LIBRARY_PATH points at the item directory so a core finds
@@ -24,10 +25,17 @@ import java.io.File
 object CoreLauncher {
 
     const val LINKER64 = "/system/bin/linker64"
+    const val LINKER32 = "/system/bin/linker"
+
+    /** System linker matching this device's core ABI. */
+    fun linker(): String =
+        if (CoreStore.deviceAbi() ==
+            dev.vexa.vpn.domain.cores.CoreManifest.ABI_ARMV7
+        ) LINKER32 else LINKER64
 
     /** argv for an EXEC core binary. Pure, for tests. */
     fun command(binary: File, args: List<String>): List<String> =
-        listOf(LINKER64, binary.absolutePath) + args
+        listOf(linker(), binary.absolutePath) + args
 
     /**
      * ProcessBuilder for a store EXEC core. Throws
@@ -81,7 +89,7 @@ object CoreLauncher {
      */
     fun start(builder: ProcessBuilder): Process {
         val argv = builder.command()
-        if (argv.isNotEmpty() && argv[0] != LINKER64) {
+        if (argv.isNotEmpty() && argv[0] != LINKER64 && argv[0] != LINKER32) {
             val binary = File(argv[0])
             builder.command(command(binary, argv.drop(1)))
             val parent = binary.parentFile?.absolutePath

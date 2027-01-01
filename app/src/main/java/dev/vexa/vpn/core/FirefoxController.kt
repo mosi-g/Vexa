@@ -73,6 +73,14 @@ class FirefoxController(
     // ProxyPass renewal both travel through the carrier, never
     // direct. Null = Firefox running alone, dialing direct.
     private val upstreamSocksPort: Int? = null,
+    // Internal socket token this bridge demands from its dialer
+    // (the Xray front, or a ping probe). Always required: this
+    // loopback listener is an internal hop, never no-auth.
+    private val localAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials,
+    // Token to present to an authenticated carrier (cross-chain
+    // Xray/SSH/Firefox/Tor outer). Null when the carrier core
+    // cannot authenticate its listener (Aether/Lantern/Geph/...).
+    private val upstreamAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
 ) {
     private val appContext = context.applicationContext
     private val api = FirefoxApi()
@@ -142,7 +150,7 @@ class FirefoxController(
 
     /** Traffic proof, like the other engine fronts. */
     fun awaitReady(socksPort: Int): Boolean =
-        running && TunnelReadiness.verify(socksPort)
+        running && TunnelReadiness.verify(socksPort, credentials = localAuth)
 
     fun failureMessage(): String =
         if (failureText.isNotBlank()) "Firefox stopped: ${failureText.take(200)}"
@@ -223,15 +231,9 @@ class FirefoxController(
         }
     }
 
-    /** SOCKS5 no-auth CONNECT; returns (host, port) or null after replying. */
+    /** Authenticated SOCKS5 CONNECT; returns (host, port) or null. */
     private fun readSocksRequest(input: InputStream, output: OutputStream): Pair<String, Int>? {
-        val version = input.read()
-        if (version != 5) return null
-        val methods = input.read()
-        if (methods < 0) return null
-        repeat(methods) { if (input.read() < 0) return null }
-        output.write(byteArrayOf(5, 0))
-        output.flush()
+        if (!Socks5ServerAuth.authenticate(input, output, localAuth)) return null
         val header = ByteArray(4)
         if (!readFully(input, header)) return null
         if (header[0].toInt() != 5 || header[1].toInt() != 1) {
@@ -404,10 +406,11 @@ class FirefoxController(
     }
 
     /**
-     * SOCKS5 no-auth CONNECT through the upstream carrier to
-     * [host]:[port] (domain form: the carrier resolves it).
-     * Throws on any refusal; the caller treats that as a failed
-     * edge dial and never retries direct.
+     * SOCKS5 CONNECT through the upstream carrier to [host]:[port]
+     * (domain form: the carrier resolves it), presenting
+     * [upstreamAuth] when the carrier demands it. Throws on any
+     * refusal; the caller treats that as a failed edge dial and
+     * never retries direct.
      */
     private fun socksDial(host: String, port: Int, socksPort: Int): Socket {
         val socket = Socket()
@@ -416,13 +419,31 @@ class FirefoxController(
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
             val out = socket.outputStream
             val input = socket.inputStream
-            out.write(byteArrayOf(5, 1, 0))
+            val auth = upstreamAuth
+            out.write(if (auth != null) byteArrayOf(5, 2, 0, 2) else byteArrayOf(5, 1, 0))
             out.flush()
             val greeting = ByteArray(2)
-            if (!readFully(input, greeting) || greeting[0].toInt() != 5 ||
-                greeting[1].toInt() != 0
-            ) {
+            if (!readFully(input, greeting) || greeting[0].toInt() != 5) {
                 throw java.io.IOException("carrier SOCKS greeting refused")
+            }
+            when (greeting[1].toInt() and 0xFF) {
+                0 -> Unit
+                2 -> {
+                    val creds = auth
+                        ?: throw java.io.IOException("carrier SOCKS wants a token")
+                    val user = creds.user.toByteArray(Charsets.UTF_8)
+                    val pass = creds.pass.toByteArray(Charsets.UTF_8)
+                    out.write(
+                        byteArrayOf(1, user.size.toByte()) + user +
+                            byteArrayOf(pass.size.toByte()) + pass,
+                    )
+                    out.flush()
+                    val reply = ByteArray(2)
+                    if (!readFully(input, reply) || reply[1].toInt() != 0) {
+                        throw java.io.IOException("carrier SOCKS token refused")
+                    }
+                }
+                else -> throw java.io.IOException("carrier SOCKS greeting refused")
             }
             val hostBytes = host.toByteArray(Charsets.UTF_8)
             require(hostBytes.size in 1..255) { "edge hostname too long" }

@@ -39,14 +39,31 @@ Connection and app security come first in Vexa, ahead of speed and convenience.
   آزادند. Account/sign-in sheets and password/backup/import-export dialogs
   are screenshot-protected by default (toggle in Settings → Privacy);
   normal screens are not.
-- **رمز پروکسی محلی — Local proxy password:** پروکسی محلی SOCKS/HTTP
-  به‌صورت پیش‌فرض رمز می‌خواهد؛ در حالت فقط پروکسی رمز در تنظیمات قابل
-  دیدن و بازسازی است و شنونده‌های پشتی موتورها (Tor، Geph، Lantern،
-  Psiphon، Aether) فقط روی loopback و با پورت موقت‌اند. The local
-  SOCKS/HTTP proxy requires a password by default; in proxy-only mode it
-  is viewable/regeneratable in Settings, and engine backend listeners
-  are loopback-only on ephemeral ports. Detail:
+- **توکن سوکت داخلی و رمز پروکسی محلی — Internal socket token and local
+  proxy password:** همه‌ی اتصال‌های داخلی (Firefox، SSH، Tor از راه
+  سوکت یونیکس خصوصی و پل احرازشده، carrier زنجیره، sidecar و probe)
+  همیشه توکن داخلی می‌خواهند و پورت‌هایشان تصادفی است؛ در حالت VPN
+  پروکسی محلی همیشه رمز موقت دارد و گزینه‌ی تنظیمات فقط جلوی حالت
+  فقط‌پروکسی را کنترل می‌کند. هسته‌هایی که احراز محلی ندارند
+  (Psiphon، Geph، Lantern، Aether، dnstt، CottenDNS، MasterDNS،
+  Rakhsh) صادقانه در جدول فاز B سند زیر آمده‌اند و هیچ کلید
+  پشتیبانی‌نشده‌ای به آن‌ها تزریق نمی‌شود. Every internal hop
+  (Firefox, SSH, Tor via a private unix socket behind an authenticated
+  bridge, chain carrier, sidecar, probe) always demands the internal
+  token on a random port; in VPN mode the local proxy always has an
+  ephemeral password and the Settings toggle controls only the
+  proxy-only front. Cores with no local-auth surface (Psiphon, Geph,
+  Lantern, Aether, dnstt, CottenDNS, MasterDNS, Rakhsh) are listed
+  honestly in the phase-B table in the doc below, and no unsupported
+  key is ever injected into them. Detail:
   [docs/LOCAL_PROXY_AUTH.md](docs/LOCAL_PROXY_AUTH.md).
+- **RoutePlan یکپارچه — Unified RoutePlan:** اتصال، پینگ و رابط کاربری
+  یک تصمیم مسیریابی می‌خوانند؛ هر hop مستقیم، از راه carrier یا مسدود
+  با دلیلش برچسب می‌خورد، قانون مستقیم صریح برچسب دارد و hop مسدود
+  در اتصال و پینگ هر دو fail-closed است. Connect, ping and the UI
+  read one routing decision; each hop is labeled Direct, Carrier or
+  Blocked with its reason, an explicit direct rule is labeled, and a
+  Blocked hop fails closed in connect and ping alike.
 - **هشدار یکپارچگی دستگاه — Device integrity warning:** روت یا دستکاری
   دستگاه به‌صورت غیرمسدودکننده هشدار داده می‌شود. Rooted or tampered
   devices get a non-blocking warning.
@@ -75,9 +92,13 @@ exploitable details until fixed.
 
 ## Pinning status
 
-The release signing-certificate pin and SPKI pins are frameworks
-only and are **not yet active** in shipped builds: no verified
-fingerprint/pin values are baked in yet (see docs/BUILD.md,
-"Release signing-certificate pin" and "SPKI pins"). Do not rely
-on certificate pinning until a release notes entry says the real
-values shipped.
+The release signing-certificate pin is enforced at build time:
+release packaging fails without a valid
+`-Pvexa.releaseCertSha256`, so a shipped release always carries
+the maintainer-supplied fingerprint (docs/BUILD.md). SPKI pins
+are wired into the raw TLS paths but **not yet active**: no
+verified pin values are recorded yet, so do not rely on SPKI
+pinning until a release notes entry says the real values shipped
+(docs/BUILD.md, "SPKI pins"). The cores manifest is verified
+against two pinned Ed25519 keys during rotation overlap; either
+key's signature is accepted until the old slot is retired.

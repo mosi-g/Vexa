@@ -109,6 +109,14 @@ object CoreManifestParser {
             abi = abi.ifEmpty { expectedAbi },
             generatedAt = root.str("generatedAt")?.trim().orEmpty(),
             expiresAt = root.str("expiresAt")?.trim().orEmpty(),
+            // Trust fields: malformed/negative reads as 0 here; the
+            // signature gate (CoreManifestSignature) is the strict
+            // check and refuses malformed values before parsing.
+            sequence = (root["sequence"] as? JsonPrimitive)?.longOrNull
+                ?.coerceAtLeast(0) ?: 0,
+            minSecureVersion = (root["minSecureVersion"] as? JsonPrimitive)
+                ?.intOrNull?.coerceAtLeast(0) ?: 0,
+            keyId = root.str("keyId")?.trim().orEmpty(),
             items = parsed,
         )
     }

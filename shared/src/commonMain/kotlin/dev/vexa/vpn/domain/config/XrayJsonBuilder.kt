@@ -217,6 +217,10 @@ object XrayJsonBuilder {
         val onion: Boolean = false,
         val udp: Boolean = false,
         val egress: EngineEgress? = null,
+        // Internal socket token to present to an authenticated
+        // engine hop (Firefox/SSH/Tor proxy). Null only for
+        // engines whose core cannot authenticate its listener.
+        val auth: LocalProxyAuth.Credentials? = null,
     )
 
     data class EngineEgress(
@@ -299,7 +303,7 @@ object XrayJsonBuilder {
             remoteDns = streamDns(remoteDns),
             engineFront = front,
         )
-        return assemble(socksPort, frontOptions, forSpeedtest = false) { add(engineOutbound(front.port)) }
+        return assemble(socksPort, frontOptions, forSpeedtest = false) { add(engineOutbound(front.port, front.auth)) }
     }
 
     /**
@@ -415,12 +419,19 @@ object XrayJsonBuilder {
 
     // Xray 26.12.22 removed the nested servers/vnext outbound format;
     // every outbound below uses flat settings (address/port/...).
-    private fun engineOutbound(port: Int) = buildJsonObject {
+    private fun engineOutbound(
+        port: Int,
+        auth: LocalProxyAuth.Credentials? = null,
+    ) = buildJsonObject {
         put("tag", "proxy")
         put("protocol", "socks")
         putJsonObject("settings") {
             put("address", "127.0.0.1")
             put("port", port)
+            if (auth != null) {
+                put("user", auth.user)
+                put("pass", auth.pass)
+            }
         }
     }
 
@@ -807,7 +818,7 @@ object XrayJsonBuilder {
                     add(fragmentOutbound(options))
                 }
 
-                options.dialerSocksPort?.let { add(chainOutOutbound(it)) }
+                options.dialerSocksPort?.let { add(chainOutOutbound(it, options.dialerSocksAuth)) }
                 options.engineFront?.egress?.let { add(egressOutbound(it)) }
             }
             val geo = options.geoAssetsAvailable
@@ -827,6 +838,35 @@ object XrayJsonBuilder {
                             put("type", "field")
                             putJsonArray("inboundTag") { add(TAG_EGRESS_IN) }
                             put("outboundTag", TAG_EGRESS_OUT)
+                        }
+                    }
+
+                    // Private DNS / DoT block, before every user
+                    // rule: app traffic to port 853 (tcp+udp) is
+                    // dropped, so a resolver configured inside an
+                    // app cannot bypass the tunnel's DNS. Scoped to
+                    // the client inbounds: the carrier layer
+                    // (options.carrier) and the engine-front egress
+                    // inbound carry other hops' dials, whose server
+                    // may legitimately sit on port 853, and the
+                    // core's own DNS module does not route through
+                    // these rules. The system Private DNS resolver
+                    // never enters the TUN at all; that is the
+                    // PrivateDnsGate's job, this rule is the
+                    // in-tunnel half.
+                    if (!options.carrier) {
+                        add(privateDnsBlockRule(clientInboundTags(options)))
+                        // IPv6 setting off: the TUN still captures
+                        // IPv6 (capture-always) and the bridge drops
+                        // it, but a proxy-only client could still
+                        // ask the SOCKS inbound for an IPv6
+                        // destination and exit over IPv6. Block it
+                        // here too. Domain destinations resolved at
+                        // the far end are only covered by the DNS
+                        // query strategy (UseIPv4 unless preferring
+                        // IPv6), so this is the IP-literal half.
+                        if (!options.ipv6Enabled) {
+                            add(ipv6BlockRule(clientInboundTags(options)))
                         }
                     }
 
@@ -1020,6 +1060,8 @@ object XrayJsonBuilder {
 
         val dialerSocksPort: Int? = null,
 
+        val dialerSocksAuth: LocalProxyAuth.Credentials? = null,
+
         val engineFront: EngineFront? = null,
 
         // Main outbound cannot carry UDP (HTTP CONNECT proxy):
@@ -1029,6 +1071,14 @@ object XrayJsonBuilder {
         val blockUdp: Boolean = false,
 
         val useSystemCa: Boolean = false,
+
+        /**
+         * The user's IPv6 setting. Capture is unconditional (the
+         * TUN always takes IPv6); this only decides forwarding:
+         * when false, client IPv6 destinations are blocked in
+         * routing as well as dropped at the TUN bridge.
+         */
+        val ipv6Enabled: Boolean = true,
     )
 
     data class LanShare(
@@ -1067,6 +1117,45 @@ object XrayJsonBuilder {
                 }
             }
         }
+    }
+
+    /** Inbounds that carry client (app/LAN) traffic, never hop dials. */
+    private fun clientInboundTags(options: BuildOptions): List<String> = buildList {
+        add(TAG_SOCKS_IN)
+        if (options.appendHttpProxy) add("http-in")
+        val lan = options.lan?.takeIf { it.isUsable }
+        lan?.listenAddresses?.distinct()?.forEachIndexed { index, _ ->
+            val suffix = if (index == 0) "" else "-${index + 1}"
+            add("socks-lan$suffix")
+            if (lan.http) add("http-lan$suffix")
+        }
+    }
+
+    /** Port-853 (Private DNS / DoT) block for client traffic. */
+    internal fun privateDnsBlockRule(
+        inboundTags: List<String>? = null,
+        outboundTag: String = "block",
+    ): JsonObject = buildJsonObject {
+        put("type", "field")
+        if (!inboundTags.isNullOrEmpty()) {
+            putJsonArray("inboundTag") { inboundTags.forEach { add(it) } }
+        }
+        put("network", "tcp,udp")
+        put("port", "853")
+        put("outboundTag", outboundTag)
+    }
+
+    /** IPv6-destination block used while the IPv6 setting is off. */
+    internal fun ipv6BlockRule(
+        inboundTags: List<String>? = null,
+        outboundTag: String = "block",
+    ): JsonObject = buildJsonObject {
+        put("type", "field")
+        if (!inboundTags.isNullOrEmpty()) {
+            putJsonArray("inboundTag") { inboundTags.forEach { add(it) } }
+        }
+        putJsonArray("ip") { add("::/0") }
+        put("outboundTag", outboundTag)
     }
 
     fun tunNoiseRules(inboundTag: String): List<JsonObject> = listOf(
@@ -1463,6 +1552,44 @@ object XrayJsonBuilder {
     ): String {
         val root = ImportedListeners.xray(leanJson.parseToJsonElement(Jsonc.strip(rawJson)) as JsonObject)
 
+        // Guard rules for raw configs, same as generated ones:
+        // port 853 always blocked, IPv6 destinations blocked
+        // while the IPv6 setting is off. They are prepended so a
+        // user direct rule cannot win over them. The block
+        // outbound is the config's own "block" when it really
+        // blocks; a "block" tag pointing at a proxy is not
+        // trusted, a fresh guard outbound is added instead.
+        val rawOutbounds = (root["outbounds"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }.orEmpty()
+        fun rawTag(o: JsonObject) = (o["tag"] as? JsonPrimitive)?.content
+        fun rawProtocol(o: JsonObject) =
+            (o["protocol"] as? JsonPrimitive)?.content?.lowercase()
+        val guardTag = when {
+            forSpeedtest -> "block"
+            rawOutbounds.any {
+                rawTag(it) == "block" &&
+                    rawProtocol(it) in setOf("freedom", "blackhole", "block")
+            } -> "block"
+            else -> generateSequence(1) { it + 1 }
+                .map { if (it == 1) "vexa-block" else "vexa-block-$it" }
+                .first { candidate -> rawOutbounds.none { rawTag(it) == candidate } }
+        }
+        val guardRules: List<JsonObject> = if (forSpeedtest) emptyList() else buildList {
+            add(privateDnsBlockRule(outboundTag = guardTag))
+            if (!options.ipv6Enabled) add(ipv6BlockRule(outboundTag = guardTag))
+        }
+        fun guardedRouting(routing: JsonObject?): JsonObject {
+            val existing = (routing?.get("rules") as? JsonArray).orEmpty()
+            val fresh = guardRules.filter { guard -> existing.none { it == guard } }
+            return buildJsonObject {
+                routing?.forEach { (k, v) -> if (k != "rules") put(k, v) }
+                putJsonArray("rules") {
+                    fresh.forEach { add(it) }
+                    existing.forEach { add(it) }
+                }
+            }
+        }
+
         val patched = buildJsonObject {
             root.forEach { (k, v) ->
                 when (k) {
@@ -1494,11 +1621,28 @@ object XrayJsonBuilder {
                         ordered.forEach { ob ->
                             add(if (ob is JsonObject) sanitizeOutbound(ob, forSpeedtest) else ob)
                         }
+                        if (!forSpeedtest && guardTag != "block") {
+                            add(buildJsonObject {
+                                put("tag", guardTag)
+                                put("protocol", "freedom")
+                                putJsonObject("settings") {
+                                    putJsonArray("firewall") {
+                                        addJsonObject { put("action", "block") }
+                                    }
+                                }
+                            })
+                        }
                     }
 
                     "routing" -> if (!forSpeedtest) put(
                         "routing",
-                        if (geoAssetsAvailable || v !is JsonObject) v else stripGeoFromRouting(v),
+                        guardedRouting(
+                            when {
+                                v !is JsonObject -> null
+                                geoAssetsAvailable -> v
+                                else -> stripGeoFromRouting(v)
+                            },
+                        ),
                     )
                     "dns", "fakedns" -> if (!forSpeedtest) put(k, v)
                     "policy" -> if (!forSpeedtest) put("policy", withStatsPolicy(v as? JsonObject))
@@ -1517,6 +1661,26 @@ object XrayJsonBuilder {
             }
             if (forSpeedtest && root["inbounds"] == null) {
                 putJsonArray("inbounds") {}
+            }
+
+            if (!forSpeedtest && root["routing"] == null) {
+                put("routing", guardedRouting(null))
+            }
+            if (!forSpeedtest && root["outbounds"] == null && guardTag != "block") {
+                // No outbounds at all is an invalid config; the
+                // guard outbound alone keeps it fail-closed
+                // instead of pointing the guard rules nowhere.
+                putJsonArray("outbounds") {
+                    add(buildJsonObject {
+                        put("tag", guardTag)
+                        put("protocol", "freedom")
+                        putJsonObject("settings") {
+                            putJsonArray("firewall") {
+                                addJsonObject { put("action", "block") }
+                            }
+                        }
+                    })
+                }
             }
 
             if (!forSpeedtest) {
@@ -2313,7 +2477,11 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
      * protocol-less outbound or a dialer cycle throws instead of
      * running direct outside the carrier.
      */
-    fun withCarrierProxy(configJson: String, carrierPort: Int): String {
+    fun withCarrierProxy(
+        configJson: String,
+        carrierPort: Int,
+        carrierAuth: LocalProxyAuth.Credentials? = null,
+    ): String {
         val root = leanJson.parseToJsonElement(Jsonc.strip(configJson)) as JsonObject
 
         val outbounds = root["outbounds"] as? JsonArray
@@ -2439,11 +2607,11 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
                         // chain-out is replaced by the fresh one below.
                         if (tag == FRAGMENT_TAG || tag == CHAIN_OUT_TAG) return@forEachIndexed
                         add(
-                            if (index in patchedIndices) carrierEntry(ob, carrierPort)
+                            if (index in patchedIndices) carrierEntry(ob, carrierPort, carrierAuth)
                             else stripFragmentDialer(ob),
                         )
                     }
-                    add(chainOutOutbound(carrierPort))
+                    add(chainOutOutbound(carrierPort, carrierAuth))
                 }
             }
         }
@@ -2508,16 +2676,20 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
      * falling back to a dialerProxy those outbounds ignore, which
      * dialed direct outside the carrier.
      */
-    private fun carrierEntry(outbound: JsonObject, carrierPort: Int): JsonObject {
+    private fun carrierEntry(
+        outbound: JsonObject,
+        carrierPort: Int,
+        carrierAuth: LocalProxyAuth.Credentials? = null,
+    ): JsonObject {
         val tag = (outbound["tag"] as? JsonPrimitive)?.content ?: "?"
         return when ((outbound["protocol"] as? JsonPrimitive)?.content?.lowercase()) {
-            "wireguard" -> wireguardSingBoxOutbound(outbound, carrierPort, dialerProxy = null)
+            "wireguard" -> wireguardSingBoxOutbound(outbound, carrierPort, dialerProxy = null, carrierAuth = carrierAuth)
                 ?: throw IllegalStateException(
                     "WireGuard outbound '$tag' cannot be converted to a sing-box detour " +
                         "(AmneziaWG or missing keys/peers); refusing to dial direct " +
                         "outside the carrier",
                 )
-            "singbox" -> singBoxWithCarrierDetour(outbound, carrierPort)
+            "singbox" -> singBoxWithCarrierDetour(outbound, carrierPort, carrierAuth)
                 ?: throw IllegalStateException(
                     "sing-box outbound '$tag' cannot take a carrier detour " +
                         "(unparseable or empty fragment); refusing to dial direct " +
@@ -2531,12 +2703,19 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
     private const val CARRIER_WG_TAG = "chain-wg"
     private const val WG_DNS_TAG = "vexa-wg-dns"
 
-    private fun carrierSocksOutbound(port: Int) = buildJsonObject {
+    private fun carrierSocksOutbound(
+        port: Int,
+        auth: LocalProxyAuth.Credentials? = null,
+    ) = buildJsonObject {
         put("type", "socks")
         put("tag", CARRIER_SOCKS_TAG)
         put("server", "127.0.0.1")
         put("server_port", port)
         put("version", "5")
+        if (auth != null) {
+            put("username", auth.user)
+            put("password", auth.pass)
+        }
     }
 
     /** Xray wireguard outbound -> singbox outbound wrapping a WG endpoint. Null when not convertible. */
@@ -2544,6 +2723,7 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
         outbound: JsonObject,
         carrierPort: Int?,
         dialerProxy: String?,
+        carrierAuth: LocalProxyAuth.Credentials? = null,
     ): JsonObject? {
         val settings = outbound["settings"] as? JsonObject ?: return null
         // AmneziaWG obfuscation cannot be carried into the plain
@@ -2684,7 +2864,7 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
             }
             putJsonObject("route") { put("default_domain_resolver", WG_DNS_TAG) }
             putJsonArray("endpoints") { add(endpoint) }
-            if (carrierPort != null) putJsonArray("outbounds") { add(carrierSocksOutbound(carrierPort)) }
+            if (carrierPort != null) putJsonArray("outbounds") { add(carrierSocksOutbound(carrierPort, carrierAuth)) }
         }
         return buildJsonObject {
             put("tag", (outbound["tag"] as? JsonPrimitive)?.content ?: "proxy")
@@ -2703,7 +2883,11 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
     }
 
     /** Injects a SOCKS detour to the carrier into a singbox outbound's fragment. Null when unparseable. */
-    private fun singBoxWithCarrierDetour(outbound: JsonObject, carrierPort: Int): JsonObject? {
+    private fun singBoxWithCarrierDetour(
+        outbound: JsonObject,
+        carrierPort: Int,
+        carrierAuth: LocalProxyAuth.Credentials? = null,
+    ): JsonObject? {
         val settings = outbound["settings"] as? JsonObject ?: return null
         val fragment = settings["config"] as? JsonObject ?: return null
         val use = (settings["use"] as? JsonPrimitive)?.content
@@ -2757,13 +2941,13 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
                     "outbounds" -> putJsonArray(k) {
                         patched(outbounds.filterNot { tagOf(it) == CARRIER_SOCKS_TAG })
                             .forEach { add(it) }
-                        add(carrierSocksOutbound(carrierPort))
+                        add(carrierSocksOutbound(carrierPort, carrierAuth))
                     }
                     else -> put(k, v)
                 }
             }
             if ("outbounds" !in fragment) {
-                putJsonArray("outbounds") { add(carrierSocksOutbound(carrierPort)) }
+                putJsonArray("outbounds") { add(carrierSocksOutbound(carrierPort, carrierAuth)) }
             }
         }
         // The detour inside the fragment is the steering now; an outer
@@ -2804,12 +2988,19 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
         else -> null
     }
 
-    private fun chainOutOutbound(port: Int) = buildJsonObject {
+    private fun chainOutOutbound(
+        port: Int,
+        auth: LocalProxyAuth.Credentials? = null,
+    ) = buildJsonObject {
         put("tag", CHAIN_OUT_TAG)
         put("protocol", "socks")
         putJsonObject("settings") {
             put("address", "127.0.0.1")
             put("port", port)
+            if (auth != null) {
+                put("user", auth.user)
+                put("pass", auth.pass)
+            }
         }
     }
 

@@ -464,7 +464,7 @@
     <string name="summary_pref_dynamic_color">رنگ‌ها از تصویر زمینه گرفته می‌شوند. فقط اندروید ۱۲ به بالا</string>
     <string name="title_pref_ui_mode_night">تم</string>
     <string name="title_pref_ipv6_enabled">فعال‌سازی IPv6</string>
-    <string name="summary_pref_ipv6_enabled">افزودن آدرس و مسیرهای IPv6 به اینترفیس VPN</string>
+    <string name="summary_pref_ipv6_enabled">عبور IPv6 از تونل. در حالت خاموش هم IPv6 گرفته و دور انداخته می‌شود تا بیرون تونل نشت نکند (ممکن است اپ‌ها پیش از برگشت به IPv4 کمی مکث کنند)</string>
     <string name="title_pref_prefer_ipv6">ترجیح IPv6</string>
     <string name="summary_pref_prefer_ipv6">هنگام تفکیک نام دامنه، آدرس‌های IPv6 را ترجیح بده</string>
     <string name="title_pref_local_dns_enabled">فعال‌سازی DNS محلی</string>
@@ -708,6 +708,11 @@
     <string name="doh_testing">در حال تست %1$d از %2$d سرور…</string>
     <string name="doh_test_done">%1$d سرور تست شد — برای استفاده روی یکی بزن</string>
     <string name="doh_test_failed">ناموفق</string>
+    <string name="doh_easy_connect">اتصال آسان</string>
+    <string name="doh_easy_connect_hint">با یک کلیک: همه پیش‌فرض‌ها تست می‌شن، سریع‌ترینِ جواب‌دهنده انتخاب، ذخیره و فعال می‌شه — مثل ستاپ DoH دانلود هسته‌ها.</string>
+    <string name="doh_easy_connecting">در حال تست سرورها… %1$d/%2$d</string>
+    <string name="doh_easy_connected">متصل شده با %1$s — %2$d میلی‌ثانیه</string>
+    <string name="doh_easy_failed">هیچ سرور DoH جواب نداد. اتصال را چک کن و دوباره بزن.</string>
     <string name="dnsscan_pool_selected">افزودن انتخاب‌شده‌ها به استخر DNS</string>
     <string name="dns_tunnel_spread">تعداد پخش</string>
     <string name="dns_tunnel_authoritative_warn">فقط وقتی روشن کن که رزالور، سرور خودت باشه. رزالورهای عمومی (گوگل، کلادفلر) نرخ رو محدود می‌کنن و اتصال رو می‌بندن.</string>
@@ -1612,7 +1617,14 @@
     <string name="glass_net_change_title">ساخت دوباره هنگام تغییر شبکه</string>
     <string name="glass_net_change_sum">با جابه‌جایی بین وای‌فای و دیتا، تونل هم جابه‌جا می‌شود تا WireGuard و Hysteria قطع نشوند.</string>
     <string name="glass_proxy_auth_title">رمز روی پروکسی محلی</string>
-    <string name="glass_proxy_auth_sum">برنامه‌های دیگر گوشی بدون رمز نمی‌توانند از پروکسی محلی SOCKS/HTTP استفاده کنند. در حالت فقط پروکسی، نام کاربری و رمز زیر را در برنامه‌هایی که به این پورت وصل می‌کنید وارد کنید. از اتصال بعدی اعمال می‌شود.</string>
+    <string name="glass_proxy_auth_sum">اتصال‌های داخلی همیشه توکن می‌خواهند و در حالت VPN پروکسی محلی همیشه رمز دارد. این گزینه فقط جلوی حالت فقط‌پروکسی را کنترل می‌کند: روشن باشد نام کاربری و رمز زیر را در برنامه‌هایی که به این پورت وصل می‌کنید وارد کنید؛ خاموش باشد فقط همان جلو باز می‌ماند. از اتصال بعدی اعمال می‌شود.</string>
+    <string name="route_direct">مستقیم</string>
+    <string name="route_via_carrier">از طریق %1$s</string>
+    <string name="route_blocked">مسدود</string>
+    <string name="route_direct_rule">قانون مستقیم</string>
+    <string name="route_manual_chain">زنجیره دستی</string>
+    <string name="route_cross_chain">زنجیره متقاطع</string>
+    <string name="route_global_auto_aether">خودکار از طریق Aether</string>
     <string name="local_proxy_username">نام کاربری پروکسی محلی</string>
     <string name="local_proxy_password">رمز پروکسی محلی</string>
     <string name="local_proxy_regenerate">ساختن رمز جدید</string>

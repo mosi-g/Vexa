@@ -115,8 +115,11 @@ object CoreStoreLogic {
      * domain/cores/CoreModels.kt). Entries that fail validation are
      * dropped, never repaired.
      */
-    fun parseManifest(text: String): List<CatalogItem> =
-        dev.vexa.vpn.domain.cores.CoreManifestParser.parse(text).items.map { item ->
+    fun parseManifest(
+        text: String,
+        expectedAbi: String = dev.vexa.vpn.domain.cores.CoreManifest.ABI_ARM64,
+    ): List<CatalogItem> =
+        dev.vexa.vpn.domain.cores.CoreManifestParser.parse(text, expectedAbi).items.map { item ->
             CatalogItem(
                 id = item.id,
                 version = item.version,

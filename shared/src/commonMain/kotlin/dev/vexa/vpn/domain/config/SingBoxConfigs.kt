@@ -59,12 +59,15 @@ object SingBoxConfigs {
         }
 
         val route = root["route"] as? JsonObject
-        val newRoute = if (hasTun) route else routeForAddedTun(route)
+        val newRoute = withGuardRules(
+            if (hasTun) route else routeForAddedTun(route),
+            ipv6Enabled = ipv6,
+        )
 
         val prepared = JsonObject(buildMap {
             putAll(root)
             put("inbounds", newInbounds)
-            if (newRoute != null) put("route", newRoute)
+            put("route", newRoute)
             experimentalWithCache(root, device)?.let { put("experimental", it) }
             ntp(root, device)?.let { put("ntp", it) }
             logSection(root, logLevel)?.let { put("log", it) }
@@ -88,6 +91,7 @@ object SingBoxConfigs {
         clashApiPort: Int,
         lan: XrayJsonBuilder.LanShare? = null,
         logLevel: String? = null,
+        ipv6Enabled: Boolean = true,
     ): PreparedDesktop {
         val given = SingBoxJson.parse(json) as? JsonObject
             ?: throw IllegalArgumentException("the sing-box config is not a JSON object")
@@ -123,6 +127,9 @@ object SingBoxConfigs {
                 put("protocol", "dns")
                 put("action", "hijack-dns")
             })
+            guardRules(ipv6Enabled).forEach { guard ->
+                if (rules.none { it == guard }) add(guard)
+            }
             rules.forEach { add(it) }
         }
         val newRoute = JsonObject(buildMap<String, JsonElement> {
@@ -209,7 +216,11 @@ object SingBoxConfigs {
         put("tag", TUN_TAG)
         putJsonArray("address") {
             add(JsonPrimitive("172.19.0.1/30"))
-            if (ipv6) add(JsonPrimitive("fdfe:dcba:9876::1/126"))
+            // Capture-always: the IPv6 address (and with
+            // auto_route the ::/0 route) is installed even when
+            // the IPv6 setting is off; the guard rule rejects
+            // IPv6 then instead of letting it bypass the TUN.
+            add(JsonPrimitive(Ipv6Capture.SINGBOX_SYNTHETIC_ADDRESS))
         }
         put("auto_route", true)
 
@@ -247,7 +258,44 @@ object SingBoxConfigs {
         }
     }
 
-    fun guardForDevice(json: String, logLevel: String? = null): String {
+    /**
+     * Guard rules every sing-box config runs with, ahead of user
+     * rules (after sniff/hijack-dns): port 853 (Private DNS / DoT)
+     * is always rejected so app-level DoT cannot bypass the
+     * tunnel's DNS, and IPv6 destinations are rejected while the
+     * IPv6 setting is off (the TUN still captures them).
+     */
+    internal fun guardRules(ipv6Enabled: Boolean): List<JsonObject> = buildList {
+        add(buildJsonObject {
+            put("port", 853)
+            putJsonArray("network") { add("tcp"); add("udp") }
+            put("action", "reject")
+        })
+        if (!ipv6Enabled) add(buildJsonObject {
+            put("ip_version", 6)
+            put("action", "reject")
+        })
+    }
+
+    /** [route] with the guard rules inserted after sniff/hijack-dns. */
+    private fun withGuardRules(route: JsonObject?, ipv6Enabled: Boolean): JsonObject {
+        val rules = (route?.get("rules") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val prefix = rules.takeWhile {
+            it.string("action") == "sniff" || it.string("action") == "hijack-dns"
+        }
+        val rest = rules.drop(prefix.size)
+        val fresh = guardRules(ipv6Enabled).filter { guard -> rules.none { it == guard } }
+        return JsonObject(buildMap<String, JsonElement> {
+            route?.let { putAll(it) }
+            put("rules", JsonArray(prefix + fresh + rest))
+        })
+    }
+
+    fun guardForDevice(
+        json: String,
+        logLevel: String? = null,
+        ipv6Enabled: Boolean = true,
+    ): String {
         val parsed = SingBoxJson.parse(json) as? JsonObject ?: return json
         val root = SingBoxLegacy.migrate(parsed)
         val route = root["route"] as? JsonObject
@@ -257,18 +305,43 @@ object SingBoxConfigs {
             put("action", "reject")
         }
         val guarded = rules.firstOrNull() == guard
+        // Capture-always for a config that brings its own TUN: a
+        // tun inbound with no IPv6 address gets the synthetic ULA
+        // so auto_route captures IPv6 instead of bypassing it.
+        val inbounds = inboundsOf(root)
+        val fixedInbounds = inbounds.map { inbound ->
+            if (inbound.string("type") != "tun") return@map inbound
+            val addresses = (inbound["address"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            if (addresses.any { it.contains(':') }) inbound
+            else JsonObject(inbound + ("address" to JsonArray(
+                addresses.map { JsonPrimitive(it) } +
+                    JsonPrimitive(Ipv6Capture.SINGBOX_SYNTHETIC_ADDRESS),
+            )))
+        }
+        val inboundsChanged = fixedInbounds != inbounds
+        val guardedRoute = withGuardRules(
+            JsonObject(buildMap<String, JsonElement> {
+                route?.let { putAll(it) }
+                put("rules", JsonArray(
+                    if (guarded) rules else listOf<JsonElement>(guard) + rules,
+                ))
+            }),
+            ipv6Enabled,
+        )
+        val routeChanged = guardedRoute != route
         val experimental = root["experimental"] as? JsonObject
         val lockedClash = (experimental?.get("clash_api") as? JsonObject)
             ?.takeIf { !it.string("external_controller").isNullOrBlank() && it.string("secret").isNullOrBlank() }
             ?.let { JsonObject(it + ("secret" to JsonPrimitive(secureRandomToken(32)))) }
         val lockedServices = lockedServices(root)
         val log = logSection(root, logLevel)
-        if (guarded && lockedClash == null && lockedServices == null && log == null && root == parsed) return json
+        if (!routeChanged && !inboundsChanged && lockedClash == null &&
+            lockedServices == null && log == null && root == parsed
+        ) return json
         val changes = buildMap<String, JsonElement> {
-            if (!guarded) put("route", JsonObject(buildMap<String, JsonElement> {
-                route?.let { putAll(it) }
-                put("rules", JsonArray(listOf<JsonElement>(guard) + rules))
-            }))
+            if (routeChanged) put("route", guardedRoute)
+            if (inboundsChanged) put("inbounds", JsonArray(fixedInbounds))
             if (lockedClash != null) put("experimental", JsonObject(experimental + ("clash_api" to lockedClash)))
             if (lockedServices != null) put("services", lockedServices)
             if (log != null) put("log", log)

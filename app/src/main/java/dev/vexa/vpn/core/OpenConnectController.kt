@@ -29,6 +29,9 @@ class OpenConnectController(
     private val onUp: () -> Unit,
 
     private val onDown: (String?) -> Unit,
+
+    /** The user's IPv6 setting; off captures IPv6 and drops it. */
+    private val enableIpv6: Boolean = true,
 ) {
     @Volatile private var session: Session? = null
     @Volatile private var worker: Thread? = null
@@ -386,14 +389,33 @@ class OpenConnectController(
             setSession(profile.server.ifBlank { "OpenConnect" })
             setMtu(if (ip.MTU in 576..9000) ip.MTU else 1400)
             ip.addr?.takeIf { it.isNotBlank() }?.let { addAddress(it, netmaskToPrefix(ip.netmask)) }
-            ip.addr6?.takeIf { it.isNotBlank() }?.let { addAddress(it, prefix6(ip.netmask6)) }
+            // IPv6 capture-always: usable gateway IPv6 is used as
+            // assigned; otherwise a synthetic ULA makes the ::/0
+            // capture route installable and IPv6 drops at the
+            // gateway (the address was never assigned) instead of
+            // bypassing the TUN on a dual-stack network.
+            val usableV6 = dev.vexa.vpn.domain.config.Ipv6Capture
+                .openConnectGatewayIpv6Usable(enableIpv6, profile.disableIpv6, ip.addr6)
+            if (usableV6) {
+                addAddress(ip.addr6!!, prefix6(ip.netmask6))
+            } else {
+                addAddress(
+                    dev.vexa.vpn.domain.config.Ipv6Capture.OPENCONNECT_SYNTHETIC_ADDRESS,
+                    dev.vexa.vpn.domain.config.Ipv6Capture.OPENCONNECT_SYNTHETIC_PREFIX,
+                )
+                onLog(
+                    PRG_INFO,
+                    "no usable gateway IPv6 (setting=${if (enableIpv6) "on" else "off"}, " +
+                        "profileDisable=${profile.disableIpv6}, gateway=${ip.addr6 ?: "none"}); " +
+                        "capturing IPv6 on a synthetic ULA and dropping it",
+                )
+            }
             val gatewayDns = ip.DNS.orEmpty().filter { it.isNotBlank() }
-            // A lone IPv6 DNS server with no IPv6 address/route
-            // unblocks IPv6 fall-through to the real network; only
-            // keep v6 DNS when the gateway gave us IPv6.
-            val hasV6 = !ip.addr6.isNullOrBlank()
+            // Only keep v6 DNS when IPv6 will actually be
+            // forwarded; a v6 resolver behind the blackhole would
+            // just stall every lookup.
             val dns = gatewayDns.ifEmpty { fallbackDns.filter { it.isNotBlank() } }
-                .filter { hasV6 || !it.contains(':') }
+                .filter { usableV6 || !it.contains(':') }
             dns.forEach { d -> runCatching { addDnsServer(d) } }
             if (gatewayDns.isEmpty()) {
                 onLog(
@@ -411,9 +433,22 @@ class OpenConnectController(
 
             if (ip.splitIncludes.isEmpty()) {
                 addRoute("0.0.0.0", 0)
-                if (ip.addr6 != null) addRoute("::", 0)
+                addRoute("::", 0)
             } else {
                 ip.splitIncludes.forEach { r -> addCidrRoute(r) }
+                // Capture-always also under split includes: with
+                // no IPv6 split route, IPv6 would bypass the TUN
+                // entirely. The ::/0 capture either forwards it
+                // to the gateway (usable IPv6) or blackholes it
+                // on the synthetic ULA; split-excludes below can
+                // still carve ranges back out on Android 13+.
+                if (ip.splitIncludes.none { it.contains(':') }) {
+                    addRoute("::", 0)
+                    onLog(
+                        PRG_INFO,
+                        "gateway split routes carry no IPv6; capturing ::/0 so IPv6 cannot bypass the tunnel",
+                    )
+                }
             }
 
             val excludes = ip.splitExcludes.orEmpty().filter { it.isNotBlank() }
@@ -476,7 +511,9 @@ class OpenConnectController(
 
             if (profile.sni.isNotBlank()) setSNI(profile.sni.trim())
             if (profile.mtu > 0) setReqMTU(profile.mtu.coerceAtLeast(MIN_MTU))
-            if (profile.disableIpv6) disableIPv6()
+            if (dev.vexa.vpn.domain.config.Ipv6Capture
+                    .openConnectDisableIpv6(enableIpv6, profile.disableIpv6)
+            ) disableIPv6()
             if (profile.proxy.isNotBlank()) {
                 if (profile.proxyAuth.isNotBlank()) setProxyAuth(profile.proxyAuth.trim())
                 if (setHTTPProxy(profile.proxy.trim()) != 0) {

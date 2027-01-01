@@ -158,7 +158,16 @@ object SshHostKeys {
 
     private fun change(edit: (Map<String, List<Key>>) -> Map<String, List<Key>>) {
         val next = _trusted.updateAndGet(edit)
-        store?.putString(STORED, json.encodeToString(serializer, next))
+        // Sealed KV write; a failure surfaces explicitly instead
+        // of crashing the trust flow or writing plaintext. The
+        // in-memory set stays authoritative this run.
+        runCatching { store?.putString(STORED, json.encodeToString(serializer, next)) }
+            .onFailure {
+                dev.vexa.vpn.crypto.SealAlerts.report(
+                    dev.vexa.vpn.crypto.SealFailureKind.Write, "ssh_host_keys",
+                )
+                LogBus.append("E/Ssh could not save trusted host keys sealed: ${it.message}")
+            }
     }
 
     fun keyOf(blob: ByteArray): Key = Key(typeOf(blob), fingerprintOf(sha256(blob)))

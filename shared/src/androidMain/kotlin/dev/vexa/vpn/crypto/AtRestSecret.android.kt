@@ -25,10 +25,11 @@ import javax.crypto.spec.GCMParameterSpec
  * so devices without a secure element still get a key.
  *
  * A broken/invalidated key is never deleted automatically: deleting
- * it would make every existing `ks1:` value permanently unreadable,
+ * it would make every existing sealed value permanently unreadable,
  * while keeping it leaves open the chance the failure is transient.
- * Failures propagate to [AtRestSecret], which falls back to the
- * legacy form for new seals instead of losing the secret.
+ * Failures propagate to [AtRestSecret], which turns them into an
+ * explicit, user-visible error — there is no fallback to a weaker
+ * stored form.
  */
 private const val KEY_ALIAS = "vexa_at_rest_v1"
 private const val TAG = "AtRestSecret"

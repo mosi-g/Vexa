@@ -25,10 +25,9 @@ object DeviceIntegrity {
      * official Vexa release signing certificate(s).
      *
      * Injected at build time from -Pvexa.releaseCertSha256 (see
-     * app/build.gradle.kts and docs/BUILD.md). The real release
-     * fingerprint is not recorded in this repo yet, so release
-     * builds without the property keep the check inert rather
-     * than false-alarming; debug builds are never flagged. Do
+     * app/build.gradle.kts and docs/BUILD.md). Release packaging
+     * now fails without a valid value, so a shipped release
+     * always carries the pin; debug builds are never flagged. Do
      * NOT use PlayStore.SIGNING_CERT_SHA256 here (that is the
      * upstream/Play placeholder, not Vexa's release cert).
      */

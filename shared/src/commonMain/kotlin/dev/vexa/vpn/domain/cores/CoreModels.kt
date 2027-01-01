@@ -30,7 +30,7 @@ import kotlinx.serialization.Serializable
  *
  * A core is a zip asset in the pinned `cores` release;
  * [CoreCatalogItem.entry] is the file inside the unpacked zip that gets
- * exec'd (kind=exec, through linker64) or System.load'ed (kind=jni).
+ * exec'd (kind=exec, through the system linker) or System.load'ed (kind=jni).
  * [CoreCatalogItem.files] lists sibling files that must also be present
  * after unpacking (Tor transports, JNI dependency libraries, …).
  * sha256/sizeBytes describe the zip itself. This package is
@@ -42,7 +42,7 @@ import kotlinx.serialization.Serializable
 /** How a core payload is consumed once installed. Wire names are lowercase. */
 @Serializable
 enum class CoreKind {
-    /** Standalone PIE executable, started as a child process via linker64. */
+    /** Standalone PIE executable, started via the system linker. */
     @SerialName("exec")
     EXEC,
 
@@ -134,11 +134,17 @@ data class CoreCatalogItem(
 @Serializable
 data class CoreManifest(
     val schema: Int = CURRENT_SCHEMA,
-    /** ABI the payloads are built for; this app is ARM64-only. */
+    /** ABI the payloads are built for (arm64-v8a or armeabi-v7a). */
     val abi: String = ABI_ARM64,
     val generatedAt: String = "",
     /** Anti-replay expiry (generatedAt + 45 days); "" on old manifests. */
     val expiresAt: String = "",
+    /** Monotonic anti-rollback sequence; 0 on legacy manifests. */
+    val sequence: Long = 0,
+    /** Lowest app versionCode allowed to use this manifest; 0 = any. */
+    val minSecureVersion: Int = 0,
+    /** Declared signing keyId when single-key signed; "" when dual/legacy. */
+    val keyId: String = "",
     val items: List<CoreCatalogItem> = emptyList(),
 ) {
     fun item(id: String): CoreCatalogItem? =
@@ -147,6 +153,32 @@ data class CoreManifest(
     companion object {
         const val CURRENT_SCHEMA: Int = 1
         const val ABI_ARM64: String = "arm64-v8a"
+        const val ABI_ARMV7: String = "armeabi-v7a"
+
+        /** ABIs with a published core set, best first. */
+        val SUPPORTED_ABIS: List<String> = listOf(ABI_ARM64, ABI_ARMV7)
+
+        /**
+         * Manifest asset name for [abi] in the pinned cores release.
+         * arm64 keeps the historical name so already-installed apps
+         * keep working; other ABIs get a suffixed manifest (+ .sig).
+         */
+        fun manifestAsset(abi: String): String =
+            if (abi == ABI_ARM64) "cores-manifest.json"
+            else "cores-manifest-$abi.json"
+
+        /** First supported ABI in the device's preference order, or null. */
+        fun deviceAbi(supportedAbis: List<String>): String? =
+            supportedAbis.firstOrNull { it in SUPPORTED_ABIS }
+
+        /**
+         * Whether [coreId] can exist on [abi]. Aether is arm64-only
+         * (upstream Android builds target API 29+ / aarch64), so the
+         * armeabi-v7a manifest simply has no aether item and every
+         * Aether/Over-Aether path fails closed there.
+         */
+        fun coreAvailableOn(coreId: String, abi: String): Boolean =
+            !(abi == ABI_ARMV7 && CoreId.normalize(coreId) == CoreId.AETHER.wireName)
     }
 }
 

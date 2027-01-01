@@ -595,18 +595,15 @@ data class AppSettings(
 /**
  * Proxy passwords (LAN sharing + local proxy) in portable sealed
  * form for a backup file that leaves this device: device-bound
- * `ks1:` values would be unreadable after a restore elsewhere,
+ * `ks2:` values would be unreadable after a restore elsewhere,
  * and plain values would sit in the file in clear text. The
- * legacy `zsx:` form is obfuscation, not encryption, matching
- * the AI-key treatment in the same backup.
+ * legacy `zsx:` form is obfuscation, not encryption; it is only
+ * ever written inside the password-encrypted `.vexa` backup,
+ * whose Argon2id + AES-GCM container is the real protection.
  */
 fun AppSettings.portableProxySecrets(): AppSettings = copy(
-    socksPassword = dev.vexa.vpn.crypto.AtRestSecret.portable(
-        dev.vexa.vpn.crypto.AtRestSecret.seal(socksPassword),
-    ),
-    localProxyPassword = dev.vexa.vpn.crypto.AtRestSecret.portable(
-        dev.vexa.vpn.crypto.AtRestSecret.seal(localProxyPassword),
-    ),
+    socksPassword = dev.vexa.vpn.crypto.AtRestSecret.portable(socksPassword),
+    localProxyPassword = dev.vexa.vpn.crypto.AtRestSecret.portable(localProxyPassword),
 )
 
 /**

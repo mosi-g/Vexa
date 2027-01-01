@@ -136,7 +136,7 @@ class AppContainer(context: Context) {
                         dev.vexa.vpn.data.net.PingService.socksHttpDelay(url, livePort)
                     !dev.vexa.vpn.core.RakhshNativeBridge.isSupported(appContext) -> -1L
                     else -> {
-                        val port = dev.vexa.vpn.core.LocalPortPicker.pick(10931)
+                        val port = dev.vexa.vpn.core.LocalPortPicker.pickRandom()
                         val dir = java.io.File(appContext.cacheDir, "rakhsh-ping").apply { mkdirs() }
                         val file = java.io.File(dir, "entry-$port.toml")
                         var started = false
@@ -248,9 +248,14 @@ class AppContainer(context: Context) {
                                     if (settings == null || !settings.isValid) {
                                         report(profile.id, -1)
                                     } else {
-                                        val port = dev.vexa.vpn.core.LocalPortPicker.pick(
-                                            dev.vexa.vpn.domain.config.LocalPorts.FIREFOX + 10,
-                                        )
+                                        val port = dev.vexa.vpn.core.LocalPortPicker.pickRandom()
+                                        // Fresh token per probe bridge;
+                                        // registered so the delay GET
+                                        // presents it to this port.
+                                        val probeAuth = dev.vexa.vpn.domain.config
+                                            .InternalSocketAuth.fresh()
+                                        dev.vexa.vpn.domain.config.InternalSocketAuth
+                                            .registerPort(port, probeAuth)
                                         val controller = dev.vexa.vpn.core.FirefoxController(
                                             appContext,
                                             settings,
@@ -263,6 +268,7 @@ class AppContainer(context: Context) {
                                             },
                                             sharedPass = pass,
                                             upstreamSocksPort = carrierPort,
+                                            localAuth = probeAuth,
                                         )
                                         try {
                                             val ms = if (controller.start(port)) {
@@ -274,6 +280,8 @@ class AppContainer(context: Context) {
                                             report(profile.id, if (ms > 0) ms.toInt() else -1)
                                         } finally {
                                             runCatching { controller.stop() }
+                                            dev.vexa.vpn.domain.config.InternalSocketAuth
+                                                .unregisterPort(port)
                                         }
                                     }
                                 } catch (e: kotlinx.coroutines.CancellationException) {

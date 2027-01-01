@@ -6,10 +6,13 @@ package dev.vexa.vpn.core
  * Pins arrive at build time (BuildConfig.RELEASE_CERT_SHA256, from
  * -Pvexa.releaseCertSha256) as a comma/space separated list of
  * SHA-256 certificate fingerprints, hex with optional colons.
- * Empty or malformed input means "no pin configured" and the check
- * stays inert; a malformed entry is dropped, never guessed at.
- * Debug builds never mismatch: their signing key is not the
- * release key by design.
+ * At runtime a malformed entry is dropped, never guessed at, and
+ * debug builds never mismatch (their signing key is not the
+ * release key by design). At build time the pin is now mandatory
+ * for release packaging: app/build.gradle.kts fails assemble/
+ * bundle/packageRelease when -Pvexa.releaseCertSha256 is missing,
+ * empty, or malformed ([isValidPinSet] mirrors that rule), so a
+ * release can no longer silently ship with the check inert.
  */
 object CertPinLogic {
 
@@ -21,6 +24,21 @@ object CertPinLogic {
             .map { it.replace(":", "").trim().lowercase() }
             .filter { HEX_64.matches(it) }
             .toSet()
+
+    /**
+     * Build-time rule (mirrored in app/build.gradle.kts): the raw
+     * property must carry at least one pin and every entry must be
+     * a well-formed SHA-256 fingerprint. Empty/malformed = invalid.
+     */
+    fun isValidPinSet(raw: String?): Boolean {
+        val entries = raw.orEmpty()
+            .split(',', ' ', ';', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return entries.isNotEmpty() && entries.all {
+            HEX_64.matches(it.replace(":", "").lowercase())
+        }
+    }
 
     fun isMismatch(pins: Set<String>, actual: String?, isDebugBuild: Boolean): Boolean {
         if (isDebugBuild) return false

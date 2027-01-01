@@ -19,8 +19,27 @@ class TorController(
 
     private val onProgress: (Int) -> Unit = {},
 
-    val socksPort: Int = TorConfigBuilder.SOCKS_PORT,
+    // Internal socket token the authenticated proxy in front of
+    // Tor's unix socket demands. Always required.
+    private val localAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials,
+    // Token for an authenticated upstream carrier, if any.
+    private val upstreamAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
 ) {
+    /**
+     * The authenticated proxy's loopback port (random per start).
+     * Tor itself has no TCP listener: it serves a unix socket in
+     * app-private storage behind [TorSocksProxy]. Valid after a
+     * successful [start]; -1 before.
+     */
+    @Volatile
+    var socksPort: Int = -1
+        private set
+
+    @Volatile
+    private var proxy: TorSocksProxy? = null
+
+    @Volatile
+    private var unixSocketFile: File? = null
     // Application context only: retaining the service/activity
     // context would keep it alive as long as this controller is
     // referenced.
@@ -56,7 +75,7 @@ class TorController(
             // filesDir is noexec for direct execve.
             fun transport(name: String): String? =
                 CoreStore.siblingFile(CoreIds.TOR, name)
-                    ?.let { "${CoreLauncher.LINKER64} ${it.absolutePath}" }
+                    ?.let { "${CoreLauncher.linker()} ${it.absolutePath}" }
             val transports = TorConfigBuilder.Transports(
                 obfs = transport("libobfs4proxy.so"),
                 snowflake = transport("libsnowflake.so"),
@@ -74,14 +93,33 @@ class TorController(
                         "the installed tor core; reinstall it from the Cores section"
                 }
             }
+            // Tor's only SOCKS listener: a unix socket in the
+            // app-private tor directory. A stale socket file from
+            // a killed run must go first or Tor cannot bind.
+            val unixSocket = File(torDir, "s.sock")
+            runCatching { unixSocket.delete() }
+            unixSocketFile = unixSocket
             val torrc = File(torDir, "torrc").apply {
                 writeText(
                     TorConfigBuilder.build(
                         settings, coreDir.absolutePath, torDir, dataDir,
-                        upstreamSocksPort, transports = transports, socksPort = socksPort,
+                        upstreamSocksPort, transports = transports,
+                        socksUnixPath = unixSocket.absolutePath,
+                        upstreamSocksUser = upstreamAuth?.user,
+                        upstreamSocksPass = upstreamAuth?.pass,
                     ),
                 )
             }
+            val bridge = TorSocksProxy(unixSocket.absolutePath, localAuth)
+            val proxyPort = bridge.start()
+            if (proxyPort <= 0) {
+                onStopped("Tor authenticated proxy could not start")
+                return false
+            }
+            proxy = bridge
+            socksPort = proxyPort
+            dev.vexa.vpn.domain.config.InternalSocketAuth
+                .registerPort(proxyPort, localAuth)
 
             val cmd = CoreLauncher.command(
                 binary,
@@ -123,6 +161,14 @@ class TorController(
             true
         } catch (e: Exception) {
             active.set(false)
+            // Never leave the authenticated proxy listening for a
+            // Tor that never started.
+            if (socksPort > 0) {
+                dev.vexa.vpn.domain.config.InternalSocketAuth.unregisterPort(socksPort)
+            }
+            socksPort = -1
+            proxy?.stop()
+            proxy = null
             Log.e(TAG, "tor failed to start", e)
             onStopped(e.message ?: "Tor failed to start")
             false
@@ -131,6 +177,14 @@ class TorController(
 
     fun stop() {
         active.set(false)
+        if (socksPort > 0) {
+            dev.vexa.vpn.domain.config.InternalSocketAuth.unregisterPort(socksPort)
+        }
+        socksPort = -1
+        proxy?.stop()
+        proxy = null
+        unixSocketFile?.let { runCatching { it.delete() } }
+        unixSocketFile = null
         val running = process
         process = null
         reader = null

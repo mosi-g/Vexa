@@ -339,8 +339,18 @@ fun Ikev2Sheet(
 
             Button(
                 onClick = {
-                    val sealedPassword = if (password.isNotEmpty()) Ikev2Profile.sealPassword(password) else initial?.password ?: ""
-                    val sealedPsk = if (psk.isNotEmpty()) Ikev2Profile.sealPsk(psk) else initial?.psk ?: ""
+                    // Sealing is fail-closed: on a Keystore failure
+                    // nothing is saved (the error dialog surfaces
+                    // via SealAlerts) instead of storing plaintext.
+                    val sealed = runCatching {
+                        Triple(
+                            if (password.isNotEmpty()) Ikev2Profile.sealPassword(password) else initial?.password ?: "",
+                            if (psk.isNotEmpty()) Ikev2Profile.sealPsk(psk) else initial?.psk ?: "",
+                            Ikev2Profile.sealUserKey(userKeyPem),
+                        )
+                    }.getOrNull()
+                    if (sealed != null) {
+                    val (sealedPassword, sealedPsk, sealedUserKey) = sealed
                     onSave(
                         name,
                         Ikev2Profile(
@@ -359,9 +369,10 @@ fun Ikev2Sheet(
                             mtu = mtu.toIntOrNull()?.coerceIn(1280, 1500) ?: 1400,
                             engine = engine,
                             userCertPem = userCertPem,
-                            userKeyPem = Ikev2Profile.sealUserKey(userKeyPem),
+                            userKeyPem = sealedUserKey,
                         ),
                     )
+                    }
                 },
                 enabled = valid,
                 modifier = Modifier.fillMaxWidth(),

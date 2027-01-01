@@ -1,5 +1,6 @@
 package dev.vexa.vpn.platform
 
+import dev.vexa.vpn.domain.config.InternalSocketAuth
 import dev.vexa.vpn.domain.config.LocalProxyAuth
 import java.net.Authenticator
 import java.net.PasswordAuthentication
@@ -14,7 +15,10 @@ internal actual fun installLocalProxyAuthenticator() {
         if (installed) return
         Authenticator.setDefault(object : Authenticator() {
             override fun getPasswordAuthentication(): PasswordAuthentication? {
-                val credentials = LocalProxyAuth.current ?: return null
+                // Internal hops first (per-port token), then the
+                // user-facing front pair.
+                val credentials = InternalSocketAuth.forPort(requestingPort)
+                    ?: LocalProxyAuth.current ?: return null
                 if (requestingProtocol?.startsWith("SOCKS", ignoreCase = true) != true) return null
                 val host = requestingHost ?: requestingSite?.hostAddress
                 if (host != null && host !in LOOPBACK) return null

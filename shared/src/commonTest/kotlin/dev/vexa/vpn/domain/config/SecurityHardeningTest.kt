@@ -11,7 +11,7 @@ class SecurityHardeningTest {
     @Test
     fun localHttpInboundGetsAccounts() {
         val json = """{"inbounds":[{"tag":"http-in","protocol":"http","listen":"127.0.0.1","port":10809}]}"""
-        val out = LocalProxyAuth.secureXray(json, LocalProxyAuth.Credentials("u", "p"))
+        val out = LocalProxyAuth.secureXray(json, LocalProxyAuth.Credentials("u", "p"))!!
         assertTrue("\"accounts\"" in out)
     }
 

@@ -64,7 +64,11 @@ class SingBoxEngine(
     @Synchronized
     fun start(configJson: String): Int {
         stopLocked()
-        val guarded = SingBoxConfigs.guardForDevice(configJson, settings.logLevel.value)
+        val guarded = SingBoxConfigs.guardForDevice(
+            configJson,
+            settings.logLevel.value,
+            ipv6Enabled = settings.enableIpv6,
+        )
         val (translated, port) = translate(guarded)
         val process = SingBoxProcess(
             context = service.applicationContext,

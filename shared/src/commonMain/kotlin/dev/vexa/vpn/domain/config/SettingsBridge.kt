@@ -66,6 +66,7 @@ fun AppSettings.toBuildOptions(
     outboundDomainResolve = outboundDomainResolve.value,
     resolvedServerHosts = resolvedServerHosts,
     useSystemCa = useSystemCa,
+    ipv6Enabled = enableIpv6,
 )
 
 val AppSettings.effectiveLanSocksPort: Int get() = LocalPorts.lanSocksPort(socksPort)

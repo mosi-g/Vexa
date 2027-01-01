@@ -50,6 +50,15 @@ class XrayProcessCore(
 
     @Volatile private var apiPort: Int? = null
 
+    // Token securing this process's internal inbounds (probe,
+    // sidecar detour). A probe core's inbound is measured with
+    // it; the main front keeps its own pair.
+    @Volatile
+    private var internalAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null
+
+    @Volatile
+    private var probeMode: Boolean = false
+
     val isRunning: Boolean
         get() = process?.let { p -> runCatching { p.exitValue(); false }.getOrDefault(true) } ?: false
 
@@ -58,6 +67,9 @@ class XrayProcessCore(
         configJson: String,
         readyTimeoutMs: Long = 15_000,
         probeMode: Boolean = false,
+        // Deliberate open user-facing front (proxy-only password
+        // off); every other loopback inbound is token-secured.
+        openInboundPort: Int? = null,
     ): Boolean {
         stopLocked()
         stopping = false
@@ -90,6 +102,8 @@ class XrayProcessCore(
                 // Xray + sidecar logging at warning there even
                 // when debug is on for the main connection.
                 logLevelOverride = if (probeMode) "warning" else null,
+                internalAuth = dev.vexa.vpn.domain.config.InternalSocketAuth.fresh(),
+                openInboundPort = openInboundPort,
             )
         } catch (e: Exception) {
             lastError = e.message?.takeIf { it.isNotBlank() } ?: e.toString()
@@ -98,6 +112,8 @@ class XrayProcessCore(
         }
         socksPort = transformed.socksPort
         apiPort = transformed.apiPort
+        internalAuth = transformed.internalAuth
+        this.probeMode = probeMode
         accessLog = access
 
         // Sidecars first: Xray's socks outbounds point at them, and a
@@ -214,6 +230,8 @@ class XrayProcessCore(
         configFile = null
         socksPort = null
         apiPort = null
+        internalAuth = null
+        probeMode = false
     }
 
     /**
@@ -261,7 +279,9 @@ class XrayProcessCore(
     fun measureDelay(url: String, timeoutMs: Int = 8_000, attempts: Int = 1): Long {
         val port = socksPort ?: return -1L
         if (!isRunning) return -1L
-        val credentials = dev.vexa.vpn.domain.config.LocalProxyAuth.current
+        val credentials = if (probeMode) internalAuth
+            else dev.vexa.vpn.domain.config.InternalSocketAuth.forPort(port)
+                ?: dev.vexa.vpn.domain.config.LocalProxyAuth.current
         var best = -1L
         repeat(attempts.coerceIn(1, 3)) {
             val ms = SocksProbe.httpDelay(

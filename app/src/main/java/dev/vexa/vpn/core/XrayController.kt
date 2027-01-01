@@ -31,8 +31,8 @@ object XrayController {
         private set
 
     /**
-     * Cores are arm64-only. On x86_64 devices (emulators,
-     * Chromebooks) an arm64 PIE cannot run; refuse instead of
+     * Cores are ARM-only (arm64-v8a / armeabi-v7a). On x86_64 devices (emulators,
+     * Chromebooks) an ARM PIE cannot run; refuse instead of
      * crashing. This says nothing about installation — see
      * [isInstalled].
      */
@@ -101,20 +101,20 @@ object XrayController {
 
     // Synchronised with stop(): one core, one owner.
     @Synchronized
-    fun start(configJson: String): Boolean {
+    fun start(configJson: String, openInboundPort: Int? = null): Boolean {
         val context = appContext
         if (context == null) {
             lastError = "xray core has no context yet"
             return false
         }
         if (!coreSupported) {
-            lastError = "Xray core is arm64-only and cannot run under x86_64 translation"
+            lastError = "Xray core is ARM-only and cannot run under x86_64 translation"
             Log.e(TAG, lastError!!)
             return false
         }
         CoreStore.ensure(context)
         val proc = core() ?: return false
-        val ok = proc.start(configJson)
+        val ok = proc.start(configJson, openInboundPort = openInboundPort)
         lastError = if (ok) null else proc.lastError
         return ok
     }

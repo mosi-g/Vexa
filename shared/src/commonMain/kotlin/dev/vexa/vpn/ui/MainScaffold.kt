@@ -339,6 +339,7 @@ fun MainScaffold(
                         current = TopDestination.Settings
                     },
                     repository = configRepository,
+                    appSettings = settings,
                     contentPadding = innerPadding,
                     twoColumns = settings.doubleColumnDisplay,
                     showAllGroup = settings.groupAllDisplay,

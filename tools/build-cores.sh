@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds every downloadable Vexa core for android/arm64-v8a from its own
+# Builds every downloadable Vexa core for one Android ABI
+# (CORES_ABI=arm64-v8a default, or armeabi-v7a) from its own
 # upstream source and writes one zip per core plus cores-manifest.json.
 #
 # Provenance rule (mosi, 2026-12-29): no core may come from a third-party
@@ -37,6 +38,8 @@
 #                                       entry untouched
 #
 # Environment:
+#   CORES_ABI    arm64-v8a (default) or armeabi-v7a. Aether is
+#                arm64-only and is excluded from the armeabi-v7a set.
 #   CORES_OUT    output dir   (default: build/cores-dist)
 #   CORES_WORK   scratch dir  (default: build/cores-work)
 #   <CORE>_REF   pin one core to an exact tag/commit instead of latest
@@ -52,9 +55,11 @@
 # also counts as an update, and every version carries +r<RECIPE_REV>
 # so a build-recipe fix republishes even without an upstream release.
 #
-# Output layout (per core): <id>-<version>-android-arm64-v8a.zip with the
-# payload files at the zip root, plus cores-manifest.json in the ONE
-# unified schema the app parses (shared domain/cores/CoreModels.kt):
+# Output layout (per core): <id>-<version>-android-<abi>.zip with the
+# payload files at the zip root, plus the per-ABI manifest
+# (cores-manifest.json for arm64-v8a -- the historical name installed
+# apps already fetch -- and cores-manifest-armeabi-v7a.json) in the
+# ONE unified schema the app parses (shared domain/cores/CoreModels.kt):
 #   {"schema":1,"abi":"arm64-v8a","generatedAt":"...",
 #    "items":[{"id","displayName","version","kind","entry","asset",
 #              "sha256","sizeBytes","files":[...],"sourceUrl","sourceRef"}]}
@@ -75,8 +80,33 @@ WORK="${CORES_WORK:-$ROOT/build/cores-work}"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
 API=24
-ABI=arm64-v8a
-ALL_CORES="xray singbox psiphon tor geph lantern aether dnstt cottendns masterdns rakhsh openconnect hev zeptun"
+ABI="${CORES_ABI:-arm64-v8a}"
+# Per-ABI toolchain facts. Everything below that used to hard-code
+# aarch64/arm64 reads these instead, so one script builds both sets.
+case "$ABI" in
+  arm64-v8a)
+    GOARCH=arm64 GOARM="" RUST_TARGET=aarch64-linux-android
+    CLANG_TRIPLE=aarch64-linux-android HOST_TRIPLE=aarch64-linux-android
+    LIBCPP_DIR=aarch64-linux-android OPENSSL_TARGET=android-arm64
+    OC_ARCH=arm64 OC_API=26 ELF_MACHINE=183
+    MANIFEST_NAME=cores-manifest.json SUMS_NAME=SHA256SUMS.txt
+    ALL_CORES="xray singbox psiphon tor geph lantern aether dnstt cottendns masterdns rakhsh openconnect hev zeptun"
+    ;;
+  armeabi-v7a)
+    # 32-bit ARM (Huawei Y7 Prime 2019 class, Android 8.1/API 27;
+    # app minSdk is 24). Aether has no 32-bit build (upstream
+    # targets API 29+/aarch64), so it is not in this set at all and
+    # the app fails closed on every Aether path there.
+    GOARCH=arm GOARM=7 RUST_TARGET=armv7-linux-androideabi
+    CLANG_TRIPLE=armv7a-linux-androideabi HOST_TRIPLE=armv7a-linux-androideabi
+    LIBCPP_DIR=arm-linux-androideabi OPENSSL_TARGET=android-arm
+    OC_ARCH=arm OC_API=24 ELF_MACHINE=40
+    MANIFEST_NAME=cores-manifest-armeabi-v7a.json
+    SUMS_NAME=SHA256SUMS-armeabi-v7a.txt
+    ALL_CORES="xray singbox psiphon tor geph lantern dnstt cottendns masterdns rakhsh openconnect hev zeptun"
+    ;;
+  *) echo "build-cores: CORES_ABI must be arm64-v8a or armeabi-v7a (got '$ABI')" >&2; exit 1 ;;
+esac
 # Build-recipe revision, folded into every core's version as +r<N>.
 # The cores workflow is incremental (it rebuilds only cores whose
 # version changed), so a recipe/packaging fix that changes the zip
@@ -100,6 +130,10 @@ unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS AR RANLIB STRIP LD \
   CFLAGS_aarch64_linux_android CXXFLAGS_aarch64_linux_android \
   AR_aarch64_linux_android RANLIB_aarch64_linux_android \
   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+  CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER \
+  CC_armv7_linux_androideabi CXX_armv7_linux_androideabi \
+  CFLAGS_armv7_linux_androideabi CXXFLAGS_armv7_linux_androideabi \
+  AR_armv7_linux_androideabi RANLIB_armv7_linux_androideabi \
   RUST_ANDROID_GRADLE_CC RUST_ANDROID_GRADLE_AR ANDROID_ABI ANDROID_PLATFORM
 
 log() { printf '== %s\n' "$*" >&2; }
@@ -288,8 +322,8 @@ ndk() {
 }
 
 ndk_bin() { ls -d "$(ndk)"/toolchains/llvm/prebuilt/*/bin | head -1; }
-# ndk_clang [api] -> path of aarch64-linux-android<api>-clang
-ndk_clang() { printf '%s/aarch64-linux-android%s-clang\n' "$(ndk_bin)" "${1:-$API}"; }
+# ndk_clang [api] -> path of <triple><api>-clang for $ABI
+ndk_clang() { printf '%s/%s%s-clang\n' "$(ndk_bin)" "$CLANG_TRIPLE" "${1:-$API}"; }
 
 strip_so() {
   local strip
@@ -307,7 +341,7 @@ strip_so() {
 # package_core lists it in the manifest's files automatically.
 stage_libcpp() {
   local stage=$1 id=$2 libcpp
-  libcpp="$(ndk)/toolchains/llvm/prebuilt/$(ls "$(ndk)/toolchains/llvm/prebuilt" | head -1)/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+  libcpp="$(ndk)/toolchains/llvm/prebuilt/$(ls "$(ndk)/toolchains/llvm/prebuilt" | head -1)/sysroot/usr/lib/$LIBCPP_DIR/libc++_shared.so"
   [ -s "$libcpp" ] || die "$id: $libcpp is missing"
   cp "$libcpp" "$stage/libc++_shared.so"
   chmod 755 "$stage/libc++_shared.so"
@@ -326,7 +360,7 @@ stage_libcpp() {
 # automatically, and a genuinely missing library stops the publish.
 verify_runtime_libs() {
   local id=$1 stage=$2 missing lib
-  missing=$(python3 - "$stage" <<'PYEOF'
+  missing=$(ELF_MACHINE="$ELF_MACHINE" python3 - "$stage" <<'PYEOF'
 import os, struct, sys
 stage = sys.argv[1]
 # Android system libraries an app process / linker64 child may link
@@ -344,54 +378,74 @@ SYSTEM = {
 present = set(os.listdir(stage))
 
 def needed(path):
-    """DT_NEEDED entries of a 64-bit little-endian ELF, else []."""
+    """(DT_NEEDED entries, e_machine) of a little-endian ELF."""
     with open(path, "rb") as fh:
         data = fh.read()
-    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
-        return []
-    phoff, = struct.unpack_from("<Q", data, 32)
-    phentsize, phnum = struct.unpack_from("<HH", data, 54)
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[5] != 1:
+        return [], None
+    is64 = data[4] == 2
+    machine, = struct.unpack_from("<H", data, 18)
+    if is64:
+        phoff, = struct.unpack_from("<Q", data, 32)
+        phentsize, phnum = struct.unpack_from("<HH", data, 54)
+    else:
+        phoff, = struct.unpack_from("<I", data, 28)
+        phentsize, phnum = struct.unpack_from("<HH", data, 42)
     loads, dynamic = [], None
     for i in range(phnum):
-        p_type, _flags, p_off, p_vaddr, _p, p_filesz = \
-            struct.unpack_from("<IIQQQQ", data, phoff + i * phentsize)
+        if is64:
+            p_type, _f, p_off, p_vaddr, _p, p_filesz = \
+                struct.unpack_from("<IIQQQQ", data, phoff + i * phentsize)
+        else:
+            p_type, p_off, p_vaddr, _p, p_filesz = \
+                struct.unpack_from("<IIIII", data, phoff + i * phentsize)
         if p_type == 1:  # PT_LOAD
             loads.append((p_vaddr, p_off, p_filesz))
         elif p_type == 2:  # PT_DYNAMIC
             dynamic = (p_off, p_filesz)
     if dynamic is None:
-        return []
+        return [], machine
     def to_off(vaddr):
         for base, off, size in loads:
             if base <= vaddr < base + size:
                 return off + (vaddr - base)
-        return vaddr  # some linkers store the offset directly
+        return vaddr
     strtab, strsz, entries = None, 0, []
     off, size = dynamic
-    for j in range(size // 16):
-        tag, val = struct.unpack_from("<qQ", data, off + j * 16)
+    step = 16 if is64 else 8
+    for j in range(size // step):
+        if is64:
+            tag, val = struct.unpack_from("<qQ", data, off + j * step)
+        else:
+            tag, val = struct.unpack_from("<iI", data, off + j * step)
         if tag == 0:
             break
-        if tag == 5:    # DT_STRTAB
+        if tag == 5:
             strtab = to_off(val)
-        elif tag == 10:  # DT_STRSZ
+        elif tag == 10:
             strsz = val
-        elif tag == 1:  # DT_NEEDED
+        elif tag == 1:
             entries.append(val)
     if strtab is None:
-        return []
+        return [], machine
     out = []
     for rel in entries:
         end = data.find(b"\0", strtab + rel, strtab + strsz)
         out.append(data[strtab + rel:end].decode("utf-8", "replace"))
-    return out
+    return out, machine
 
 missing = []
+want_machine = int(os.environ.get("ELF_MACHINE", "0") or 0)
 for name in sorted(present):
     path = os.path.join(stage, name)
     if not os.path.isfile(path):
         continue
-    for lib in needed(path):
+    libs, machine = needed(path)
+    # Wrong-ABI payload must never publish: an arm64 ELF in the
+    # armeabi-v7a manifest (or the reverse) dies on the phone.
+    if machine is not None and want_machine and machine != want_machine:
+        missing.append(f"{name}:ELF-MACHINE-{machine}-WANT-{want_machine}")
+    for lib in libs:
         if lib not in SYSTEM and lib not in present:
             missing.append(f"{name}:{lib}")
 print("\n".join(missing))
@@ -451,7 +505,7 @@ go_bin() {
 }
 
 # go_build <srcdir> <pkg> <out> [tags] [extra-ldflags]
-# Go android/arm64 build WITH CGO and external linking through the
+# Go android/$ABI build WITH CGO and external linking through the
 # NDK clang -- never CGO_ENABLED=0. Why: cores run as
 # `linker64 <path> <args...>`, and bionic only strips that leading
 # linker argument in __libc_init (initial_linker_arg_count), which a
@@ -467,7 +521,8 @@ go_build() {
   local src=$1 pkg=$2 out=$3 tags=${4:-} ld=${5:-}
   local go; go=$(go_bin)
   log "go build $pkg -> $(basename "$out") (tags: ${tags:-none})"
-  (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
+  (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH="$GOARCH" \
+    ${GOARM:+GOARM="$GOARM"} \
     CC="$(ndk_clang)" CXX="$(ndk_clang)++" \
     GOTOOLCHAIN=auto GOFLAGS=-mod=mod \
     GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
@@ -483,7 +538,7 @@ go_build() {
 ensure_rust() {
   command -v cargo >/dev/null 2>&1 || die "cargo is required (install Rust via rustup)"
   if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-linux-android >/dev/null 2>&1 || true
+    rustup target add "$RUST_TARGET" >/dev/null 2>&1 || true
   fi
 }
 
@@ -498,6 +553,10 @@ ensure_cargo_ndk() {
       -u CXXFLAGS_aarch64_linux_android -u AR_aarch64_linux_android \
       -u RANLIB_aarch64_linux_android \
       -u CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+      -u CC_armv7_linux_androideabi -u CXX_armv7_linux_androideabi \
+      -u CFLAGS_armv7_linux_androideabi -u CXXFLAGS_armv7_linux_androideabi \
+      -u AR_armv7_linux_androideabi -u RANLIB_armv7_linux_androideabi \
+      -u CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER \
       HOST_CC=cc HOST_CXX=c++ \
       cargo install cargo-ndk --version 3.5.4 --locked
   fi
@@ -531,7 +590,8 @@ build_xray() {
   # Upstream's documented Android recipe (README, "For Android"):
   # CGO on with the NDK clang, pack-dyn-relocs for old Android loaders.
   log "xray $R_VERSION ($sha): CGO build with $(ndk_clang)"
-  (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$(ndk_clang)" \
+  (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH="$GOARCH" \
+    ${GOARM:+GOARM="$GOARM"} CC="$(ndk_clang)" \
     GOTOOLCHAIN=auto GOFLAGS=-mod=mod \
     GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
     GOSUMDB="${GOSUMDB:-sum.golang.org}" \
@@ -589,7 +649,7 @@ build_tor() {
   clone_at https://github.com/openssl/openssl.git "$tag" "$WORK/src/openssl" >/dev/null
   (cd "$WORK/src/openssl" && \
     export ANDROID_NDK_ROOT="$(ndk)" PATH="$bin:$PATH" && \
-    ./Configure android-arm64 "-D__ANDROID_API__=$API" \
+    ./Configure "$OPENSSL_TARGET" "-D__ANDROID_API__=$API" \
       --prefix="$prefix" --openssldir="$prefix/ssl" \
       no-shared no-tests no-docs >/dev/null \
     && make -j"$(nproc)" build_libs >/dev/null \
@@ -604,7 +664,7 @@ build_tor() {
     CC="$cc" AR="$bin/llvm-ar" RANLIB="$bin/llvm-ranlib" \
     CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib" \
     PKG_CONFIG_PATH="$prefix/lib/pkgconfig" \
-    ./configure --host=aarch64-linux-android --prefix="$prefix" \
+    ./configure --host=$HOST_TRIPLE --prefix="$prefix" \
       --disable-shared --enable-static --disable-samples \
       --disable-libevent-regress >/dev/null \
     && make -j"$(nproc)" >/dev/null && make install >/dev/null)
@@ -616,7 +676,7 @@ build_tor() {
     CC="$cc" AR="$bin/llvm-ar" RANLIB="$bin/llvm-ranlib" \
     CPPFLAGS="-I$prefix/include" LDFLAGS="-L$prefix/lib" \
     PKG_CONFIG_PATH="$prefix/lib/pkgconfig" \
-    ./configure --host=aarch64-linux-android --prefix=/usr --disable-tool-name-check \
+    ./configure --host=$HOST_TRIPLE --prefix=/usr --disable-tool-name-check \
       --disable-asciidoc --disable-unittests --disable-systemd \
       --disable-lzma --disable-zstd --disable-seccomp \
       --enable-static-libevent --enable-static-openssl --enable-static-zlib \
@@ -666,7 +726,7 @@ build_geph() {
   clone_at https://github.com/geph-official/geph5.git "$R_REF" "$src" >/dev/null
   # aws_lambda is one of the broker transports in the shipped config.
   cargo_ndk_build "$src/binaries/geph5-client" --locked --features aws_lambda
-  out="$WORK/cargo-target/aarch64-linux-android/release/geph5-client"
+  out="$WORK/cargo-target/$RUST_TARGET/release/geph5-client"
   [ -s "$out" ] || die "geph: cargo produced no geph5-client binary"
   cp "$out" "$stage/libgeph.so"
   chmod 755 "$stage/libgeph.so"
@@ -697,6 +757,7 @@ build_lantern() {
 
 build_aether() {
   local stage=$1 src="$WORK/src/aether" bin out
+  [ "$ABI" = "arm64-v8a" ] || die "aether is arm64-only; it is excluded from the $ABI core set"
   # Aether's upstream is CluvexStudio/Aether itself (Rust; quiche +
   # boring/BoringSSL as a sibling path dependency inside the repo).
   # Upstream's Android builds target API 29+ since 2.3.0, so this core
@@ -704,7 +765,7 @@ build_aether() {
   clone_at https://github.com/CluvexStudio/Aether.git "$R_REF" "$src" >/dev/null
   ensure_cargo_ndk
   local api=29
-  log "aether $R_VERSION: cargo-ndk build for aarch64-linux-android (API $api)"
+  log "aether $R_VERSION: cargo-ndk build for $RUST_TARGET (API $api)"
   # cargo-ndk sets the full NDK toolchain env (linker, CC/CXX, cmake
   # toolchain) that boring-sys/BoringSSL needs; hand-rolled env left
   # cmake mixing host and target compilers and its benchmark regex
@@ -714,7 +775,7 @@ build_aether() {
       CARGO_TARGET_DIR="$WORK/cargo-target" \
       cargo ndk -t "$ABI" --platform "$api" build --release \
         $([ -f Cargo.lock ] && echo --locked))
-  out="$WORK/cargo-target/aarch64-linux-android/release/aether"
+  out="$WORK/cargo-target/$RUST_TARGET/release/aether"
   [ -s "$out" ] || die "aether: cargo produced no aether binary"
   cp "$out" "$stage/libaether.so"
   chmod 755 "$stage/libaether.so"
@@ -733,7 +794,8 @@ build_openconnect() {
   # Upstream's own android/Makefile cross-builds GnuTLS & friends and
   # the JNI libopenconnect.so (jni.c). Unpatched upstream: the SSO
   # webview callback the old bundle added in jni.c is NOT in here.
-  # Upstream's arm64 default is API 26, so this core needs Android 8+.
+  # Upstream's arm64 default is API 26 (Android 8+); the armeabi-v7a
+  # build uses API 24 to match the app minSdk.
   clone_at https://gitlab.com/openconnect/openconnect.git "$R_REF" "$src" >/dev/null
   # Upstream's lz4 rule sets LIBDIR/INCLUDEDIR but not BINDIR, so lz4's
   # install also tries /usr/local/bin and dies on the runner
@@ -743,7 +805,7 @@ build_openconnect() {
     "$src/android/Makefile"
   grep -q 'BINDIR=$(OC_SYSROOT)/bin' "$src/android/Makefile" \
     || die "openconnect: lz4 BINDIR patch did not apply"
-  log "openconnect $R_VERSION: upstream android/Makefile (ARCH=arm64)"
+  log "openconnect $R_VERSION: upstream android/Makefile (ARCH=$OC_ARCH)"
   # Upstream's Makefile symlinks the sysroot from a hard-coded
   # /opt/android-sdk-linux_x86/android-ndk-r27c path; point it at the
   # real NDK or the sysroot patch step fails on broken symlinks.
@@ -754,7 +816,7 @@ build_openconnect() {
   fi
   (cd "$src/android" && \
     ANDROID_NDK_HOME="$(ndk)" ANDROID_NDK="$(ndk)" NDK="$(ndk)" \
-    make -j"$(nproc)" ARCH=arm64 API_LEVEL=26)
+    make -j"$(nproc)" ARCH="$OC_ARCH" API_LEVEL="$OC_API")
   so=$(find "$src/android" -name 'libopenconnect.so' -type f | head -1)
   [ -n "$so" ] || die "openconnect: android build produced no libopenconnect.so"
   # Ship the shared libraries it was built beside (GnuTLS etc. when the
@@ -821,11 +883,13 @@ build_zeptun() {
   [ -n "$want" ] || want=0.16.0
   zig=$(ensure_zig "$want")
   log "zeptun $R_VERSION: upstream scripts/build_android.sh with Zig $want"
-  (cd "$src" && PATH="$(dirname "$zig"):$PATH" \
+  # Upstream defaults ABIS to all four; build only ours. Its
+  # build.zig already carries arm-linux-androideabi/armeabi-v7a.
+  (cd "$src" && PATH="$(dirname "$zig"):$PATH" ABIS="$ABI" \
     ANDROID_NDK_HOME="$(ndk)" sh scripts/build_android.sh)
   jni=$(find "$src" \( -path "*$ABI*" -o -path '*aarch64*' \) \
           -name 'libzeptun-jni.so' -type f | head -1)
-  [ -n "$jni" ] || die "zeptun: build_android.sh produced no arm64 libzeptun-jni.so"
+  [ -n "$jni" ] || die "zeptun: build_android.sh produced no $ABI libzeptun-jni.so"
   cp "$jni" "$stage/libzeptun-jni.so"
   lib=$(find "$src" \( -path "*$ABI*" -o -path '*aarch64*' \) \
           -name 'libzeptun.so' -type f | head -1)
@@ -837,7 +901,7 @@ build_rakhsh() {
   local stage=$1 out
   # Vendored in this repo (native/rakhsh*); no download at all.
   cargo_ndk_build "$ROOT/native/rakhsh-jni" --locked
-  out="$WORK/cargo-target/aarch64-linux-android/release/librakhsh_jni.so"
+  out="$WORK/cargo-target/$RUST_TARGET/release/librakhsh_jni.so"
   [ -s "$out" ] || die "rakhsh: cargo produced no librakhsh_jni.so"
   cp "$out" "$stage/librakhsh_jni.so"
   strip_so "$stage/librakhsh_jni.so"
@@ -917,8 +981,8 @@ PYEOF
 }
 
 write_manifest() {
-  python3 - "$ENTRIES" "$OUT/cores-manifest.json" "$ABI" <<'PYEOF'
-import datetime, json, sys
+  python3 - "$ENTRIES" "$OUT/$MANIFEST_NAME" "$ABI" <<'PYEOF'
+import datetime, json, os, sys
 entries, path, abi = sys.argv[1:4]
 cores = []
 for line in open(entries):
@@ -932,9 +996,18 @@ for line in open(entries):
         "sourceUrl": source, "sourceRef": ref,
     })
 now = datetime.datetime.now(datetime.timezone.utc)
+# Trust fields inside the signed bytes: monotonic sequence
+# (anti-rollback) and minSecureVersion (forced app upgrade).
+# Env overrides exist for reproducible/repair publishes; a
+# malformed override fails the build instead of stamping junk.
+sequence = int(os.environ.get("CORES_MANIFEST_SEQUENCE") or now.timestamp())
+min_secure = int(os.environ.get("CORES_MANIFEST_MIN_SECURE_VERSION") or 0)
+assert sequence > 0 and min_secure >= 0, "bad sequence/minSecureVersion"
 manifest = {
     "schema": 1,
     "abi": abi,
+    "sequence": sequence,
+    "minSecureVersion": min_secure,
     "generatedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     # Anti-replay expiry; the app refuses a downloaded manifest
     # past this (weekly workflow republishes well before it).
@@ -1049,21 +1122,24 @@ PYEOF
 }
 
 cmd_merge() {
-  # $1 parts dir (per-core artifact dirs, each with a zip + manifest)
+  # $1 parts dir (per-core artifact dirs, each with a zip + the
+  # per-ABI manifest named $MANIFEST_NAME)
   # $2 out dir. $3 optional existing cores dir: cores with no fresh
   # artifact keep their committed zip + manifest entry, so an
   # incremental update touches only the cores that were rebuilt.
   # Verifies every zip against its manifest entry.
   local parts=$1 out=$2 existing=${3:-}
   mkdir -p "$out"
-  python3 - "$parts" "$out" "$ABI" "$existing" <<'PYEOF'
+  python3 - "$parts" "$out" "$ABI" "$existing" "$MANIFEST_NAME" "$SUMS_NAME" <<'PYEOF'
 import datetime, hashlib, json, os, shutil, sys
-parts, out, abi, existing = sys.argv[1:5]
+parts, out, abi, existing, manifest_name, sums_name = sys.argv[1:7]
 cores, seen = [], set()
 for root, _dirs, files in os.walk(parts):
-    if "cores-manifest.json" not in files:
+    if manifest_name not in files:
         continue
-    frag = json.load(open(os.path.join(root, "cores-manifest.json")))
+    frag = json.load(open(os.path.join(root, manifest_name)))
+    if frag.get("abi") not in (None, "", abi):
+        continue
     for core in frag["items"]:
         if core["id"] in seen:
             sys.exit(f"merge: duplicate core {core['id']}")
@@ -1079,13 +1155,13 @@ for root, _dirs, files in os.walk(parts):
         cores.append(core)
 if not cores:
     sys.exit("merge: no core artifacts found")
-if existing and os.path.isfile(os.path.join(existing, "cores-manifest.json")):
+if existing and os.path.isfile(os.path.join(existing, manifest_name)):
     # Incremental publish: keep every committed core that was not
     # rebuilt in this run exactly as it is (same zip bytes, same
     # manifest entry). A rebuilt core replaces its old entry; a core
     # whose rebuild failed keeps its previous published version
     # instead of vanishing from the manifest.
-    old = json.load(open(os.path.join(existing, "cores-manifest.json")))
+    old = json.load(open(os.path.join(existing, manifest_name)))
     for core in old["items"]:
         if core["id"] in seen:
             continue
@@ -1106,16 +1182,21 @@ if existing and os.path.isfile(os.path.join(existing, "cores-manifest.json")):
 order = "xray singbox psiphon tor geph lantern aether dnstt cottendns masterdns rakhsh openconnect hev zeptun".split()
 cores.sort(key=lambda c: order.index(c["id"]) if c["id"] in order else 99)
 now = datetime.datetime.now(datetime.timezone.utc)
+sequence = int(os.environ.get("CORES_MANIFEST_SEQUENCE") or now.timestamp())
+min_secure = int(os.environ.get("CORES_MANIFEST_MIN_SECURE_VERSION") or 0)
+assert sequence > 0 and min_secure >= 0, "bad sequence/minSecureVersion"
 manifest = {
     "schema": 1, "abi": abi,
+    "sequence": sequence,
+    "minSecureVersion": min_secure,
     "generatedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     "expiresAt": (now + datetime.timedelta(days=45))
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
     "items": cores,
 }
-with open(os.path.join(out, "cores-manifest.json"), "w") as fh:
+with open(os.path.join(out, manifest_name), "w") as fh:
     json.dump(manifest, fh, indent=2); fh.write("\n")
-with open(os.path.join(out, "SHA256SUMS.txt"), "w") as fh:
+with open(os.path.join(out, sums_name), "w") as fh:
     for c in cores:
         fh.write(f"{c['sha256']}  {c['asset']}\n")
 print(f"merged {len(cores)} core(s) into {out}", file=sys.stderr)

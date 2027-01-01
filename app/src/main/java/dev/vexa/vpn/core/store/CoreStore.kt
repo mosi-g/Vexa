@@ -2,6 +2,7 @@ package dev.vexa.vpn.core.store
 
 import android.content.Context
 import android.os.Process
+import dev.vexa.vpn.BuildConfig
 import dev.vexa.vpn.core.AppLog as Log
 import java.io.File
 import java.io.FileOutputStream
@@ -74,10 +75,40 @@ object CoreStore {
      */
     const val BASE_URL =
         "https://github.com/mosi-g/Vexa/releases/download/cores/"
-    const val MANIFEST_URL = BASE_URL + "cores-manifest.json"
+
+    /**
+     * Core ABI for this device: arm64-v8a on modern phones,
+     * armeabi-v7a on 32-bit devices (e.g. Huawei Y7 Prime 2019).
+     * Each ABI has its own signed manifest in the same release
+     * (CoreManifest.manifestAsset); a device with neither ABI gets
+     * no catalog at all (fail closed, never the wrong ABI's cores).
+     */
+    fun deviceAbi(): String? =
+        dev.vexa.vpn.domain.cores.CoreManifest.deviceAbi(
+            android.os.Build.SUPPORTED_ABIS.toList(),
+        )
+
+    private fun manifestAsset(): String =
+        dev.vexa.vpn.domain.cores.CoreManifest.manifestAsset(
+            deviceAbi() ?: dev.vexa.vpn.domain.cores.CoreManifest.ABI_ARM64,
+        )
+
+    val manifestUrl: String get() = BASE_URL + manifestAsset()
 
     /** Detached Ed25519 signature of the manifest, same release. */
-    const val MANIFEST_SIGNATURE_URL = BASE_URL + CoreManifestSignature.SIGNATURE_ASSET
+    val manifestSignatureUrl: String get() = BASE_URL + manifestAsset() + ".sig"
+
+    /** Highest accepted manifest `sequence` (anti-rollback), per ABI:
+     * arm64 keeps the historical key; armeabi-v7a gets its own
+     * watermark so the two manifests never block each other. */
+    private const val PREF_MANIFEST_SEQUENCE = "manifest_sequence"
+
+    private fun sequencePrefKey(): String =
+        if (deviceAbi() == dev.vexa.vpn.domain.cores.CoreManifest.ABI_ARMV7) {
+            PREF_MANIFEST_SEQUENCE + "_armeabi_v7a"
+        } else {
+            PREF_MANIFEST_SEQUENCE
+        }
 
     private const val MAX_MANIFEST_BYTES = 1024 * 1024
     private const val MAX_SIGNATURE_BYTES = 4 * 1024
@@ -188,11 +219,24 @@ object CoreStore {
             val cachedSignature = runCatching {
                 File(root, "catalog.json.sig").readText()
             }.getOrNull()
-            if (cachedManifest != null &&
-                CoreManifestSignature.verify(cachedManifest, cachedSignature)
-            ) {
+            val cachedTrust = cachedManifest?.let {
+                runCatching {
+                    CoreManifestSignature.requireValid(
+                        it, cachedSignature,
+                        appVersionCode = BuildConfig.VERSION_CODE,
+                        highestSeenSequence = sp.getLong(
+                            sequencePrefKey(), 0L,
+                        ),
+                    )
+                }.getOrNull()
+            }
+            if (cachedManifest != null && cachedTrust != null) {
+                // A cached manifest for the other ABI parses to an
+                // empty catalog here and is never offered.
                 catalog = CoreStoreLogic.parseManifest(
                     cachedManifest.toString(Charsets.UTF_8),
+                    deviceAbi()
+                        ?: dev.vexa.vpn.domain.cores.CoreManifest.ABI_ARM64,
                 )
                 catalogVerified = catalog.isNotEmpty()
             } else {
@@ -256,7 +300,13 @@ object CoreStore {
         // Every known core is listed even before the first catalog
         // refresh (and dnsscan, which is never published), so the
         // Cores screen never hides a core the app may ask for.
-        val known = dev.vexa.vpn.domain.cores.CoreId.entries.map { it.wireName }
+        val abi = deviceAbi()
+            ?: dev.vexa.vpn.domain.cores.CoreManifest.ABI_ARM64
+        val known = dev.vexa.vpn.domain.cores.CoreId.entries
+            .map { it.wireName }
+            .filter {
+                dev.vexa.vpn.domain.cores.CoreManifest.coreAvailableOn(it, abi)
+            }
         val ids = (known + catalog.map { it.id } + installed.keys).distinct()
         return ids.map { id ->
             val item = catalog.firstOrNull { it.id == id }
@@ -299,26 +349,38 @@ object CoreStore {
      */
     suspend fun refreshCatalog(): Result<List<CatalogItem>> = withContext(Dispatchers.IO) {
         runCatching {
+            val abi = deviceAbi()
+                ?: throw IllegalStateException(
+                    "no Vexa cores for this device ABI " +
+                        "(${android.os.Build.SUPPORTED_ABIS.joinToString()}); " +
+                        "arm64-v8a or armeabi-v7a required",
+                )
             val manifestBytes = downloadBytes(
-                MANIFEST_URL, MAX_MANIFEST_BYTES, "cores manifest",
+                manifestUrl, MAX_MANIFEST_BYTES, "cores manifest",
             )
             val signatureText = downloadText(
-                MANIFEST_SIGNATURE_URL, MAX_SIGNATURE_BYTES,
+                manifestSignatureUrl, MAX_SIGNATURE_BYTES,
                 "cores manifest signature (${CoreManifestSignature.SIGNATURE_ASSET})",
             )
-            CoreManifestSignature.requireValid(manifestBytes, signatureText)
+            val trust = CoreManifestSignature.requireValid(
+                manifestBytes, signatureText,
+                appVersionCode = BuildConfig.VERSION_CODE,
+                highestSeenSequence = prefs?.getLong(
+                    sequencePrefKey(), 0L,
+                ) ?: 0L,
+            )
             val text = manifestBytes.toString(Charsets.UTF_8)
             // Anti-replay: a validly signed but stale manifest must
             // not replace the catalog. Cache/installed cores are
             // untouched either way (see ManifestFreshness).
             val freshnessManifest =
-                dev.vexa.vpn.domain.cores.CoreManifestParser.parse(text)
+                dev.vexa.vpn.domain.cores.CoreManifestParser.parse(text, abi)
             dev.vexa.vpn.domain.cores.ManifestFreshness.requireFresh(
                 freshnessManifest.generatedAt,
                 freshnessManifest.expiresAt,
                 System.currentTimeMillis(),
             )
-            val parsed = CoreStoreLogic.parseManifest(text)
+            val parsed = CoreStoreLogic.parseManifest(text, abi)
             check(parsed.isNotEmpty()) { "cores manifest is empty or invalid" }
             synchronized(lock) {
                 catalog = parsed
@@ -329,6 +391,14 @@ object CoreStore {
                     File(root(), "catalog.json.sig"), signatureText,
                 )
                 CoreStoreLogic.writeAtomically(File(root(), "catalog.json"), text)
+                // Anti-rollback watermark: only ever moves forward,
+                // and only for a manifest that verified above.
+                val seen = prefs?.getLong(sequencePrefKey(), 0L) ?: 0L
+                if (trust.sequence > seen) {
+                    prefs?.edit()
+                        ?.putLong(sequencePrefKey(), trust.sequence)
+                        ?.apply()
+                }
                 publishLocked()
             }
             parsed

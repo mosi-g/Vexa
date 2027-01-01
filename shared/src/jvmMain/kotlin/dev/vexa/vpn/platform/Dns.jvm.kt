@@ -97,7 +97,11 @@ private fun overStream(
         if (tls) {
             socket = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(socket, sni ?: server, port, true)
-                .also { (it as SSLSocket).soTimeout = timeoutMs; it.startHandshake() }
+                .also {
+                    (it as SSLSocket).soTimeout = timeoutMs
+                    it.startHandshake()
+                    dev.vexa.vpn.data.net.SpkiPinCheck.check(sni ?: server, it)
+                }
         }
         val out = DataOutputStream(socket.getOutputStream())
         out.writeShort(query.size)

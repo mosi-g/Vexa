@@ -407,6 +407,9 @@ class MasterDnsController(
     }
 
     private fun firstFreePort(from: Int): Int {
+        // from <= 0: kernel-assigned ephemeral port.
+        if (from <= 0) return ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            .use { it.localPort }
         for (p in from..maxListenPort) {
             try {
                 ServerSocket().use { it.bind(InetSocketAddress(listenHost, p)); return p }

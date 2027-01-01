@@ -385,6 +385,38 @@ class MainActivity : ComponentActivity() {
                         appVersion = dev.vexa.vpn.BuildConfig.VERSION_NAME,
                     )
 
+                    // Explicit Keystore seal failure surface: sealing
+                    // is fail-closed, so the user must see that a
+                    // save/migration did not happen (and that no
+                    // plaintext fallback was written).
+                    val sealFailure by dev.vexa.vpn.crypto.SealAlerts.latest
+                        .collectAsStateWithLifecycle()
+                    sealFailure?.let { failure ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { dev.vexa.vpn.crypto.SealAlerts.dismiss() },
+                            title = {
+                                androidx.compose.material3.Text(
+                                    getString(R.string.seal_failed_title),
+                                )
+                            },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    getString(R.string.seal_failed_body) + "\n\n" +
+                                        getString(R.string.seal_failed_detail, failure.detail),
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(
+                                    onClick = { dev.vexa.vpn.crypto.SealAlerts.dismiss() },
+                                ) {
+                                    androidx.compose.material3.Text(
+                                        getString(android.R.string.ok),
+                                    )
+                                }
+                            },
+                        )
+                    }
+
                     dev.vexa.vpn.ui.OpenConnectAuthDialog()
                     dev.vexa.vpn.ui.OpenConnectCertTrustDialog(
                         onRemember = { hash ->
@@ -406,6 +438,15 @@ class MainActivity : ComponentActivity() {
     private val switchSettleMs = 350L
 
     private fun switchActiveServer() {
+        // Private DNS gate on a switch too: a resolver turned on
+        // mid-session must not silently carry into the new one.
+        val target0 = configRepository.activeProfile()
+        if (target0 != null && VpnManager.status.value.state.isActive &&
+            privateDnsBlocks(target0)
+        ) {
+            showPrivateDnsDialog { switchActiveServer() }
+            return
+        }
         if (planningJob?.isActive == true) {
             // The user picked another server while the previous
             // pick was still being planned (planning can take a
@@ -423,6 +464,11 @@ class MainActivity : ComponentActivity() {
             return
         }
         lifecycleScope.launch {
+            // Stop-and-restart switch: the stop clears the
+            // session-only Private DNS confirmation, but this is
+            // the same user intent, so carry it across.
+            val privateDnsConfirmed =
+                dev.vexa.vpn.core.PrivateDnsStatus.isConfirmedForSession
             toggleConnection()
             val stopped = withTimeoutOrNull(switchStopTimeoutMs) {
                 VpnManager.status.first { !it.state.isActive && !it.state.isTransitioning }
@@ -434,6 +480,9 @@ class MainActivity : ComponentActivity() {
             }
 
             delay(switchSettleMs)
+            if (privateDnsConfirmed) {
+                dev.vexa.vpn.core.PrivateDnsStatus.confirmForSession()
+            }
             toggleConnection()
         }
     }
@@ -485,12 +534,20 @@ class MainActivity : ComponentActivity() {
                 dev.vexa.vpn.core.Ikev2Controller.stop(this)
                 return
             }
+            dev.vexa.vpn.core.PrivateDnsStatus.clearConfirmation()
             AndroidVpn.stop(this)
             return
         }
         val profile = configRepository.activeProfile()
         if (profile == null) {
             toast(getString(R.string.select_config_first))
+            return
+        }
+        // Private DNS gate before planning, with the session-only
+        // confirmation. Tile/boot starts have no dialog and are
+        // blocked by the planner/service with a notification.
+        if (privateDnsBlocks(profile)) {
+            showPrivateDnsDialog { toggleConnection() }
             return
         }
         val mine = ++planningGeneration
@@ -545,6 +602,48 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun privateDnsBlocks(
+        profile: dev.vexa.vpn.domain.config.VpnProfile,
+    ): Boolean {
+        val settings = settingsRepository.settings.value
+        val proxyOnly = settings.runMode ==
+            dev.vexa.vpn.domain.model.RunMode.ProxyOnly &&
+            !profile.isOpenConnect && !profile.isSystemIkev2 &&
+            !profile.isSingBoxConfig && !profile.isCrossChain
+        return dev.vexa.vpn.core.PrivateDnsStatus.decide(this, proxyOnly) is
+            dev.vexa.vpn.domain.config.PrivateDnsGate.Decision.Block
+    }
+
+    /**
+     * Session-only Private DNS confirmation: "connect anyway"
+     * confirms for this connect session in memory only (never
+     * persisted), then [proceed] re-runs the connect/switch,
+     * which now passes the gate.
+     */
+    private fun showPrivateDnsDialog(proceed: () -> Unit) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.private_dns_title)
+            .setMessage(R.string.private_dns_body)
+            .setPositiveButton(R.string.private_dns_connect_anyway) { _, _ ->
+                dev.vexa.vpn.core.PrivateDnsStatus.confirmForSession()
+                proceed()
+            }
+            .setNeutralButton(R.string.private_dns_open_settings) { _, _ ->
+                val intent = Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { startActivity(intent) }.onFailure {
+                    runCatching {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
     }
 
     private fun startIkev2(remark: String, ikev2: dev.vexa.vpn.domain.config.Ikev2Profile) {

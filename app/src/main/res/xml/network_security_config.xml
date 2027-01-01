@@ -28,12 +28,22 @@
   by this config; user http:// proxy/server endpoints inside a
   tunnel config are unaffected.
 
-  SPKI pins: none shipped yet. Pin values must be verified
-  against the live service (primary + backup pin, with expiry)
-  before a <pin-set> is added here; see SpkiPins.kt and
-  docs/BUILD.md ("SPKI pins"). An unverified pin would brick
-  the update check / DoH on key rotation, so this stays empty
-  until the maintainer records verified pins.
+  SPKI pins: none shipped yet, deliberately. The raw-TLS
+  consumers (SpkiPinCheck) already enforce SpkiPins.verify, but
+  no pin value has been verified against the live service from a
+  trusted network, and an unverified pin would brick the update
+  check / DoH on key rotation. When verified primary + backup
+  pins are recorded in SpkiPins.PINS, mirror them here exactly,
+  one block per host:
+    <domain-config>
+        <domain includeSubdomains="false">api.github.com</domain>
+        <pin-set expiration="yyyy-MM-dd">
+            <pin digest="SHA-256">PRIMARY_BASE64</pin>
+            <pin digest="SHA-256">BACKUP_BASE64</pin>
+        </pin-set>
+    </domain-config>
+  (same for cloudflare-dns.com and dns.google; see
+  docs/BUILD.md, "SPKI pins").
 
   Trust anchors: system CAs only (the platform default for
   targetSdk >= 24, stated explicitly so it cannot drift).

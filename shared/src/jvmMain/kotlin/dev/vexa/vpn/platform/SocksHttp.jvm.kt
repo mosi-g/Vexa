@@ -1,5 +1,6 @@
 package dev.vexa.vpn.platform
 
+import dev.vexa.vpn.domain.config.InternalSocketAuth
 import dev.vexa.vpn.domain.config.LocalProxyAuth
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -141,7 +142,7 @@ internal fun rawHttp(
         raw.soTimeout = readTimeoutMs
         if (socksPort != null) {
             raw.connect(InetSocketAddress("127.0.0.1", socksPort), connectTimeoutMs)
-            socks5Handshake(raw, host, port, LocalProxyAuth.current)
+            socks5Handshake(raw, host, port, InternalSocketAuth.forPort(socksPort) ?: LocalProxyAuth.current)
         } else {
             raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
         }
@@ -242,6 +243,9 @@ private fun tlsOver(raw: Socket, host: String, port: Int, readTimeoutMs: Int): S
     }
     tls.soTimeout = readTimeoutMs
     tls.startHandshake()
+    // SPKI pins for app-chosen hosts only (inactive until verified
+    // pins ship; user hosts are never in SpkiPins.PINNABLE_HOSTS).
+    dev.vexa.vpn.data.net.SpkiPinCheck.check(host, tls)
     return tls
 }
 

@@ -48,7 +48,9 @@ object LocalProxyAuth {
 
     /** What a session start should do about local proxy auth. */
     enum class Decision {
-        /** Toggle off: no credentials, proxy stays open on loopback. */
+        /** Proxy-only toggle off: no credentials, the user-facing
+         *  proxy stays open on loopback by the user's choice.
+         *  Internal hops still demand [InternalSocketAuth]. */
         Off,
 
         /** TUN mode: ephemeral credentials, never shown. */
@@ -62,8 +64,15 @@ object LocalProxyAuth {
     }
 
     fun decide(settings: AppSettings, proxyOnly: Boolean): Decision = when {
-        !settings.localProxyAuth -> Decision.Off
+        // TUN mode: no app outside Vexa is meant to dial the front
+        // (the TUN bridge and internal probes present the
+        // credentials), so it is always ephemeral-authenticated.
+        // The toggle cannot open it: that would hand every other
+        // app on the phone a working proxy into the tunnel.
         !proxyOnly -> Decision.Ephemeral
+        // Proxy-only is the one user-facing listener: the toggle
+        // is the user's explicit choice there.
+        !settings.localProxyAuth -> Decision.Off
         storedCredentials(settings) != null -> Decision.Stored
         else -> Decision.GenerateAndStore
     }
@@ -101,8 +110,6 @@ object LocalProxyAuth {
     /** A fresh password for the settings UI's regenerate action. */
     fun generatedPassword(): String = secureRandomToken(PASSWORD_LENGTH)
 
-    private const val XRAY_SOCKS_TAG = "socks-in"
-
     private val XRAY_SOCKS_PROTOCOLS = setOf("socks", "mixed")
 
     @Volatile
@@ -123,70 +130,227 @@ object LocalProxyAuth {
         current = null
     }
 
-    fun secureXray(json: String, credentials: Credentials, port: Int? = null): String {
-        val root = runCatching { Json.parseToJsonElement(json) as? JsonObject }.getOrNull() ?: return json
-        val inbounds = root["inbounds"] as? JsonArray ?: return json
-        var changed = false
+    /**
+     * Authenticates EVERY loopback inbound in an Xray config, or
+     * returns null (fail closed: the caller must not start the
+     * core) when a loopback inbound cannot be authenticated.
+     *
+     * - Loopback (or listen-less, which Xray binds on every
+     *   interface) socks/mixed/http inbounds get [credentials],
+     *   forced onto 127.0.0.1 when listen was blank. An inbound
+     *   that already carries accounts (the Aether egress inbound,
+     *   an imported config's own pair) is already authenticated
+     *   and is left exactly as built — overwriting it would break
+     *   the hop that dials it with its own pair.
+     * - A loopback inbound of any other protocol (dokodemo-door,
+     *   vless, ...) has no generic password surface here: null,
+     *   never a silently open listener. A `tun` inbound listens
+     *   on no socket and is left alone; a unix-socket listen is
+     *   filesystem-protected (app-private directory) and left.
+     * - Non-loopback inbounds are the deliberate LAN-sharing
+     *   listeners with their own auth toggle; untouched.
+     * - Imported `api`/`metrics` sections are stripped: an
+     *   imported config must not open a control listener; the
+     *   transform re-adds its stats-only API on a random port.
+     * - Unparseable JSON, a missing/non-array/empty inbound list,
+     *   or a non-object inbound: null. The old behaviour returned
+     *   the config unchanged, which started it open.
+     *
+     * [openPort] is the one deliberate exception: the user-facing
+     * proxy-only front (and its HTTP twin at +1) when the user
+     * turned its password off. Every other loopback inbound is
+     * still secured with [credentials] (the internal token), so
+     * that choice never opens an internal hop.
+     */
+    fun secureXray(
+        json: String,
+        credentials: Credentials,
+        port: Int? = null,
+        openPort: Int? = null,
+    ): String? {
+        val root = runCatching { Json.parseToJsonElement(json) as? JsonObject }
+            .getOrNull() ?: return null
+        val inbounds = root["inbounds"] as? JsonArray ?: return null
+        if (inbounds.isEmpty()) return null
         val secured = buildJsonArray {
-            inbounds.forEach { element ->
-                val inbound = element as? JsonObject
-                val tag = (inbound?.get("tag") as? JsonPrimitive)?.contentOrNull
-                val protocol = (inbound?.get("protocol") as? JsonPrimitive)?.contentOrNull?.lowercase()
-                val inboundPort = (inbound?.get("port") as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()
-                val bridged = tag == XRAY_SOCKS_TAG || (port != null && inboundPort == port)
-                if (inbound != null && bridged && protocol in XRAY_SOCKS_PROTOCOLS) {
-                    val settings = inbound["settings"] as? JsonObject ?: JsonObject(emptyMap())
-                    add(JsonObject(inbound + ("settings" to JsonObject(settings + mapOf(
-                        "auth" to JsonPrimitive("password"),
-                        "accounts" to buildJsonArray {
-                            add(buildJsonObject {
-                                put("user", credentials.user)
-                                put("pass", credentials.pass)
-                            })
-                        },
-                    )))))
-                    changed = true
-                } else if (inbound != null && protocol == "http" && isLocalListen(inbound)) {
-                    val settings = inbound["settings"] as? JsonObject ?: JsonObject(emptyMap())
-                    add(JsonObject(inbound + ("settings" to JsonObject(settings + ("accounts" to buildJsonArray {
-                        add(buildJsonObject {
-                            put("user", credentials.user)
-                            put("pass", credentials.pass)
-                        })
-                    })))))
-                    changed = true
-                } else {
-                    add(element)
+            for (element in inbounds) {
+                val inbound = element as? JsonObject ?: return null
+                val protocol = (inbound["protocol"] as? JsonPrimitive)
+                    ?.contentOrNull?.lowercase() ?: return null
+                val listen = (inbound["listen"] as? JsonPrimitive)?.contentOrNull
+                val inboundPort = (inbound["port"] as? JsonPrimitive)
+                    ?.contentOrNull?.trim()?.toIntOrNull()
+                when {
+                    protocol == "tun" -> add(inbound)
+                    openPort != null && (inboundPort == openPort ||
+                        inboundPort == openPort + 1) &&
+                        (protocol in XRAY_SOCKS_PROTOCOLS || protocol == "http") &&
+                        (listen.isNullOrBlank() ||
+                            ImportedListeners.isLoopback(listen)) -> add(
+                        JsonObject(inbound + ("listen" to JsonPrimitive("127.0.0.1"))),
+                    )
+                    listen != null && isSocketPath(listen) -> add(inbound)
+                    listen != null && listen.isNotBlank() &&
+                        !ImportedListeners.isLoopback(listen) -> add(inbound)
+                    protocol in XRAY_SOCKS_PROTOCOLS || protocol == "http" -> {
+                        val settings = inbound["settings"] as? JsonObject
+                            ?: JsonObject(emptyMap())
+                        if (hasAccounts(settings)) {
+                            add(inbound)
+                        } else {
+                            val accounts = buildJsonArray {
+                                add(buildJsonObject {
+                                    put("user", credentials.user)
+                                    put("pass", credentials.pass)
+                                })
+                            }
+                            val newSettings = if (protocol == "http") {
+                                JsonObject(settings + ("accounts" to accounts))
+                            } else {
+                                JsonObject(
+                                    settings + mapOf(
+                                        "auth" to JsonPrimitive("password"),
+                                        "accounts" to accounts,
+                                    ),
+                                )
+                            }
+                            add(
+                                JsonObject(
+                                    inbound + mapOf(
+                                        "listen" to JsonPrimitive("127.0.0.1"),
+                                        "settings" to newSettings,
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    else -> return null
                 }
             }
         }
-        return if (changed) JsonObject(root + ("inbounds" to secured)).toString() else json
+        val stripped = root.filterKeys { it != "api" && it != "metrics" }
+        return JsonObject(stripped + ("inbounds" to secured)).toString()
     }
 
-    private fun isLocalListen(inbound: JsonObject): Boolean =
-        (inbound["listen"] as? JsonPrimitive)?.contentOrNull?.let(ImportedListeners::isLoopback) == true
+    private fun hasAccounts(settings: JsonObject): Boolean =
+        (settings["accounts"] as? JsonArray)?.any { account ->
+            val obj = account as? JsonObject
+            val user = (obj?.get("user") as? JsonPrimitive)?.contentOrNull
+            val pass = (obj?.get("pass") as? JsonPrimitive)?.contentOrNull
+            !user.isNullOrBlank() && !pass.isNullOrBlank()
+        } == true
 
-    fun secureSingBox(json: String, credentials: Credentials): String {
-        val root = runCatching { SingBoxJson.parse(json) as? JsonObject }.getOrNull() ?: return json
-        val inbounds = root["inbounds"] as? JsonArray ?: return json
+    private fun isSocketPath(listen: String): Boolean {
+        val value = listen.trim()
+        return value.startsWith("/") || value.startsWith("@")
+    }
+
+    /**
+     * The sing-box twin of [secureXray]: every loopback (or
+     * listen-less) mixed/socks/http inbound gets [credentials] as
+     * its only user, an already-authenticated inbound is left
+     * alone, `tun` and unix-socket inbounds are left, LAN
+     * inbounds keep their own toggle, and anything else on
+     * loopback — or an unparseable/shapeless config — returns
+     * null so the caller fails closed instead of starting open.
+     * A clash API / api service with a blank secret gains one
+     * (the local pair's password; only this app reads it back
+     * from the config it built).
+     */
+    fun secureSingBox(json: String, credentials: Credentials): String? {
+        val root = runCatching { SingBoxJson.parse(json) as? JsonObject }
+            .getOrNull() ?: return null
+        val inbounds = root["inbounds"] as? JsonArray ?: return null
+        if (inbounds.isEmpty()) return null
+        val secured = buildJsonArray {
+            for (element in inbounds) {
+                val inbound = element as? JsonObject ?: return null
+                val type = (inbound["type"] as? JsonPrimitive)
+                    ?.contentOrNull?.lowercase() ?: return null
+                val listen = (inbound["listen"] as? JsonPrimitive)?.contentOrNull
+                when {
+                    type == "tun" -> add(inbound)
+                    listen != null && isSocketPath(listen) -> add(inbound)
+                    listen != null && listen.isNotBlank() &&
+                        !ImportedListeners.isLoopback(listen) -> add(inbound)
+                    type in SING_BOX_PROXY_TYPES -> {
+                        if (hasUsers(inbound)) {
+                            add(inbound)
+                        } else {
+                            add(
+                                JsonObject(
+                                    inbound + mapOf(
+                                        "listen" to JsonPrimitive("127.0.0.1"),
+                                        "users" to buildJsonArray {
+                                            add(buildJsonObject {
+                                                put("username", credentials.user)
+                                                put("password", credentials.pass)
+                                            })
+                                        },
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    // Other loopback inbound types authenticate by
+                    // their own credential fields; only keep one
+                    // that visibly carries them.
+                    hasUsers(inbound) ||
+                        !(inbound["password"] as? JsonPrimitive)
+                            ?.contentOrNull.isNullOrBlank() -> add(inbound)
+                    else -> return null
+                }
+            }
+        }
+        var out = JsonObject(root + ("inbounds" to secured))
+        out = secureClashApi(out, credentials)
+        out = secureApiServices(out, credentials)
+        return out.toString()
+    }
+
+    private val SING_BOX_PROXY_TYPES = setOf("mixed", "socks", "http")
+
+    private fun hasUsers(inbound: JsonObject): Boolean =
+        (inbound["users"] as? JsonArray)?.any { user ->
+            val obj = user as? JsonObject
+            val name = (obj?.get("username") as? JsonPrimitive)?.contentOrNull
+            val pass = (obj?.get("password") as? JsonPrimitive)?.contentOrNull
+            !name.isNullOrBlank() && !pass.isNullOrBlank()
+        } == true
+
+    private fun secureClashApi(root: JsonObject, credentials: Credentials): JsonObject {
+        val experimental = root["experimental"] as? JsonObject ?: return root
+        val clash = experimental["clash_api"] as? JsonObject ?: return root
+        val controller = (clash["external_controller"] as? JsonPrimitive)?.contentOrNull
+        if (controller.isNullOrBlank()) {
+            // No controller address: no listener to protect, and
+            // sing-box would not open one.
+            return root
+        }
+        val secret = (clash["secret"] as? JsonPrimitive)?.contentOrNull
+        if (!secret.isNullOrBlank()) return root
+        val secured = JsonObject(clash + ("secret" to JsonPrimitive(credentials.pass)))
+        return JsonObject(
+            root + ("experimental" to JsonObject(experimental + ("clash_api" to secured))),
+        )
+    }
+
+    private fun secureApiServices(root: JsonObject, credentials: Credentials): JsonObject {
+        val services = root["services"] as? JsonArray ?: return root
         var changed = false
         val secured = buildJsonArray {
-            inbounds.forEach { element ->
-                val inbound = element as? JsonObject
-                val tag = (inbound?.get("tag") as? JsonPrimitive)?.contentOrNull
-                if (inbound != null && (tag == SingBoxConfigs.LOCAL_TAG || tag == SingBoxConfigs.LEGACY_LOCAL_TAG)) {
-                    add(JsonObject(inbound + ("users" to buildJsonArray {
-                        add(buildJsonObject {
-                            put("username", credentials.user)
-                            put("password", credentials.pass)
-                        })
-                    })))
+            services.forEach { element ->
+                val service = element as? JsonObject
+                val type = (service?.get("type") as? JsonPrimitive)?.contentOrNull
+                val secret = (service?.get("secret") as? JsonPrimitive)?.contentOrNull
+                if (service != null && type == "api" && secret.isNullOrBlank()) {
+                    add(JsonObject(service + ("secret" to JsonPrimitive(credentials.pass))))
                     changed = true
                 } else {
                     add(element)
                 }
             }
         }
-        return if (changed) JsonObject(root + ("inbounds" to secured)).toString() else json
+        return if (changed) JsonObject(root + ("services" to secured)) else root
     }
 }

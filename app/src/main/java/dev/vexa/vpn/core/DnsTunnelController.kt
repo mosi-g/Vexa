@@ -441,6 +441,10 @@ class DnsTunnelController(
         h.isNotEmpty() && (h.all { it.isDigit() || it == '.' } || h.contains(':'))
 
     private fun firstFreePort(preferred: Int): Int {
+        // preferred <= 0: kernel-assigned ephemeral port, so the
+        // backend listener is not at a predictable address.
+        if (preferred <= 0) return ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+            .use { it.localPort }
         if (!isPortInUse(preferred)) return preferred
         for (p in (preferred + 1)..maxListenPort) if (!isPortInUse(p)) return p
         return -1

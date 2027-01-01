@@ -7,6 +7,7 @@ import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.bouncycastle.util.encoders.Base64
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -107,11 +108,159 @@ class CoreManifestSignatureTest {
         }
     }
 
+    private fun envelope(keyId: String, signature: String) =
+        "keyId=$keyId sig=$signature"
+
+    @Test
+    fun dualSignatureEitherOrBothVerify() {
+        val k1 = TestKey(); val k2 = TestKey()
+        val trusted = mapOf(
+            CoreManifestSignature.KEY_ID_1 to k1.publicKeyBase64,
+            CoreManifestSignature.KEY_ID_2 to k2.publicKeyBase64,
+        )
+        val s1 = envelope(CoreManifestSignature.KEY_ID_1, k1.signBase64(manifest))
+        val s2 = envelope(CoreManifestSignature.KEY_ID_2, k2.signBase64(manifest))
+        // Either alone (overlap), and both together.
+        assertTrue(CoreManifestSignature.verifyAny(manifest, s1, trusted))
+        assertTrue(CoreManifestSignature.verifyAny(manifest, s2, trusted))
+        assertTrue(CoreManifestSignature.verifyAny(manifest, "$s1\n$s2\n", trusted))
+        assertEquals(
+            CoreManifestSignature.KEY_ID_2,
+            CoreManifestSignature.verifiedTrust(manifest, s2, trusted)?.verifiedKeyId,
+        )
+        // Legacy unlabelled line from either key.
+        assertTrue(
+            CoreManifestSignature.verifyAny(manifest, k2.signBase64(manifest), trusted),
+        )
+        // Labelled with the wrong keyId, unknown keyId, stranger key.
+        assertFalse(
+            CoreManifestSignature.verifyAny(
+                manifest,
+                envelope(CoreManifestSignature.KEY_ID_1, k2.signBase64(manifest)),
+                trusted,
+            ),
+        )
+        assertFalse(
+            CoreManifestSignature.verifyAny(
+                manifest, envelope("vexa-cores-9", k1.signBase64(manifest)), trusted,
+            ),
+        )
+        assertFalse(
+            CoreManifestSignature.verifyAny(
+                manifest,
+                envelope(CoreManifestSignature.KEY_ID_1, TestKey().signBase64(manifest)),
+                trusted,
+            ),
+        )
+    }
+
+    @Test
+    fun sequenceAndMinSecureVersionGate() {
+        val k1 = TestKey()
+        val trusted = mapOf(CoreManifestSignature.KEY_ID_1 to k1.publicKeyBase64)
+        fun signed(body: String): Pair<ByteArray, String> {
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            return bytes to envelope(
+                CoreManifestSignature.KEY_ID_1, k1.signBase64(bytes),
+            )
+        }
+        // requireValid uses the real pins, so exercise the gate via
+        // verifiedTrust + the same comparisons requireValid makes,
+        // and requireValid itself for the refusal messages below.
+        val (bytes, sig) = signed(
+            "{\"schema\":1,\"sequence\":42,\"minSecureVersion\":210,\"items\":[]}",
+        )
+        val trust = CoreManifestSignature.verifiedTrust(bytes, sig, trusted)
+        assertEquals(42L, trust?.sequence)
+        assertEquals(210, trust?.minSecureVersion)
+        // Malformed trust fields refuse, never guess.
+        for (body in listOf(
+            "{\"sequence\":-1,\"items\":[]}",
+            "{\"sequence\":\"42\",\"items\":[]}",
+            "{\"minSecureVersion\":-5,\"items\":[]}",
+        )) {
+            val (b, sg) = signed(body)
+            assertEquals(null, CoreManifestSignature.verifiedTrust(b, sg, trusted))
+        }
+        // Declared keyId must match the verifying key.
+        val (b2, sg2) = signed(
+            "{\"keyId\":\"vexa-cores-2\",\"sequence\":1,\"items\":[]}",
+        )
+        assertEquals(null, CoreManifestSignature.verifiedTrust(b2, sg2, trusted))
+        // Legacy manifest: sequence 0, still verifies.
+        val legacy = CoreManifestSignature.verifiedTrust(
+            manifest, k1.signBase64(manifest), trusted,
+        )
+        assertEquals(0L, legacy?.sequence)
+        assertEquals(0, legacy?.minSecureVersion)
+    }
+
+    @Test
+    fun requireValidRefusesRollbackAndOldApp() {
+        val k1 = TestKey()
+        val trusted = mapOf(CoreManifestSignature.KEY_ID_1 to k1.publicKeyBase64)
+        val bytes = ("{\"schema\":1,\"sequence\":42," +
+            "\"minSecureVersion\":210,\"items\":[]}")
+            .toByteArray(Charsets.UTF_8)
+        val sig = envelope(CoreManifestSignature.KEY_ID_1, k1.signBase64(bytes))
+        // Fresh sequence + new-enough app: accepted, trust returned.
+        val trust = CoreManifestSignature.requireValid(
+            bytes, sig, appVersionCode = 210, highestSeenSequence = 42,
+            trustedKeys = trusted,
+        )
+        assertEquals(42L, trust.sequence)
+        // Rolled-back sequence refused.
+        try {
+            CoreManifestSignature.requireValid(
+                bytes, sig, appVersionCode = 999, highestSeenSequence = 43,
+                trustedKeys = trusted,
+            )
+            fail("expected rollback refusal")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("rolled-back"))
+        }
+        // App older than minSecureVersion refused.
+        try {
+            CoreManifestSignature.requireValid(
+                bytes, sig, appVersionCode = 209, highestSeenSequence = 0,
+                trustedKeys = trusted,
+            )
+            fail("expected minSecureVersion refusal")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("versionCode 210"))
+        }
+        // Unsigned never reaches the sequence check.
+        try {
+            CoreManifestSignature.requireValid(
+                manifest, null, appVersionCode = 1, highestSeenSequence = 99,
+            )
+            fail("expected refusal")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("signature verification failed"))
+        }
+    }
+
     @Test
     fun pinnedPublicKeyIsWellFormed() {
         // Shape only: the real private key is not available to tests.
-        val pinned = CoreManifestSignature.PINNED_PUBLIC_KEY_BASE64
-        assertTrue(pinned.matches(Regex("[A-Za-z0-9+/]{43}=")))
-        assertTrue(Base64.decode(pinned).size == 32)
+        for (pinned in listOf(
+            CoreManifestSignature.PINNED_PUBLIC_KEY_BASE64,
+            CoreManifestSignature.PINNED_PUBLIC_KEY_2_BASE64,
+        )) {
+            assertTrue(pinned.matches(Regex("[A-Za-z0-9+/]{43}=")))
+            assertTrue(Base64.decode(pinned).size == 32)
+        }
+        // The two overlap keys are distinct slots.
+        assertFalse(
+            CoreManifestSignature.PINNED_PUBLIC_KEY_BASE64 ==
+                CoreManifestSignature.PINNED_PUBLIC_KEY_2_BASE64,
+        )
+        assertEquals(
+            setOf(
+                CoreManifestSignature.KEY_ID_1,
+                CoreManifestSignature.KEY_ID_2,
+            ),
+            CoreManifestSignature.PINNED_PUBLIC_KEYS.keys,
+        )
     }
 }

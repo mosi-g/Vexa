@@ -469,7 +469,7 @@
     <string name="title_pref_ui_mode_night">Theme</string>
 
     <string name="title_pref_ipv6_enabled">Enable IPv6</string>
-    <string name="summary_pref_ipv6_enabled">Add IPv6 address and routes to the VPN interface</string>
+    <string name="summary_pref_ipv6_enabled">Forward IPv6 through the tunnel. Off still captures IPv6 and drops it, so it cannot leak outside the tunnel (apps may pause briefly before falling back to IPv4)</string>
     <string name="title_pref_prefer_ipv6">Prefer IPv6</string>
     <string name="summary_pref_prefer_ipv6">Prefer IPv6 addresses when resolving domain names</string>
     <string name="title_pref_local_dns_enabled">Enable local DNS</string>
@@ -729,6 +729,11 @@
     <string name="doh_testing">Testing %1$d/%2$d servers…</string>
     <string name="doh_test_done">Tested %1$d servers — tap one to use it</string>
     <string name="doh_test_failed">failed</string>
+    <string name="doh_easy_connect">Easy connect</string>
+    <string name="doh_easy_connect_hint">One tap: tests every preset, picks the fastest that answers, saves it and activates it — like the core-download DoH setup.</string>
+    <string name="doh_easy_connecting">Testing servers… %1$d/%2$d</string>
+    <string name="doh_easy_connected">Connected via %1$s — %2$d ms</string>
+    <string name="doh_easy_failed">No DoH server answered. Check the connection and try again.</string>
     <string name="dnsscan_pool_selected">Add selected to the DNS pool</string>
     <string name="dns_tunnel_spread">Spread count</string>
     <string name="dns_tunnel_authoritative_warn">Only use when the resolver is your own server. Public resolvers (Google, Cloudflare) will rate-limit and block the connection.</string>
@@ -1634,7 +1639,14 @@
     <string name="glass_net_change_title">Rebuild on network change</string>
     <string name="glass_net_change_sum">When you move between Wi-Fi and mobile data, the tunnel moves too, so WireGuard and Hysteria keep working.</string>
     <string name="glass_proxy_auth_title">Password on the local proxy</string>
-    <string name="glass_proxy_auth_sum">Other apps on this phone can't use the local SOCKS/HTTP proxy without the password. In proxy-only mode, enter the username and password below in the apps you point at the port. Applies on the next connection.</string>
+    <string name="glass_proxy_auth_sum">Internal hops always require a token, and in VPN mode the local proxy is always password-protected. This toggle only controls the proxy-only front: on, enter the username and password below in the apps you point at the port; off, that front alone stays open. Applies on the next connection.</string>
+    <string name="route_direct">Direct</string>
+    <string name="route_via_carrier">Via %1$s</string>
+    <string name="route_blocked">Blocked</string>
+    <string name="route_direct_rule">Direct rule</string>
+    <string name="route_manual_chain">Manual chain</string>
+    <string name="route_cross_chain">Cross-chain</string>
+    <string name="route_global_auto_aether">Auto via Aether</string>
     <string name="local_proxy_username">Local proxy username</string>
     <string name="local_proxy_password">Local proxy password</string>
     <string name="local_proxy_regenerate">Generate a new password</string>

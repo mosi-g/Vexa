@@ -34,21 +34,36 @@ object TorConfigBuilder {
         transports: Transports = Transports.android(nativeLibDir),
         dnsPort: Int? = null,
         socksPort: Int = SOCKS_PORT,
+        // Unix domain socket in app-private storage: Tor's only
+        // SOCKS listener then, reached through the authenticated
+        // TorSocksProxy bridge. Null keeps the loopback TCP form
+        // for callers/tests that have no private socket path.
+        socksUnixPath: String? = null,
+        // Token for an authenticated upstream carrier (cross-chain
+        // Xray/SSH/Firefox/Tor outer). Tor's Socks5Proxy takes
+        // username/password; null when the carrier cannot auth.
+        upstreamSocksUser: String? = null,
+        upstreamSocksPass: String? = null,
     ): String =
         buildString {
             val isolation = buildString {
                 if (settings.torIsolateDestAddr) append(" IsolateDestAddr")
                 if (settings.torIsolateDestPort) append(" IsolateDestPort")
             }
-            // Loopback only, and every other Tor listener
-            // explicitly off: SocksPort takes no password (its
-            // SOCKS credentials are stream-isolation labels, not
-            // authentication), so the authenticated Xray front
-            // in front of this port is the access control, and
-            // a control/HTTP/trans port would be an extra
-            // unauthenticated surface for other apps. The port
-            // itself is ephemeral (LocalPortPicker.pickRandom).
-            appendLine("SocksPort 127.0.0.1:$socksPort$isolation")
+            // Every other Tor listener explicitly off: SocksPort
+            // takes no password (its SOCKS credentials are
+            // stream-isolation labels, not authentication), so
+            // Tor listens only on a unix socket in app-private
+            // storage, behind the authenticated TorSocksProxy
+            // bridge; a control/HTTP/trans port would be an extra
+            // unauthenticated surface for other apps. The TCP
+            // loopback form remains only for callers with no
+            // private socket path (tests), on an ephemeral port.
+            if (socksUnixPath != null) {
+                appendLine("SocksPort unix:$socksUnixPath$isolation")
+            } else {
+                appendLine("SocksPort 127.0.0.1:$socksPort$isolation")
+            }
             appendLine("DNSPort ${dnsPort?.let { "127.0.0.1:$it" } ?: "0"}")
             appendLine("ControlPort 0")
             appendLine("HTTPTunnelPort 0")
@@ -67,6 +82,10 @@ object TorConfigBuilder {
 
             if (upstreamSocksPort != null && upstreamSocksPort > 0 && supportsUpstreamProxy(settings)) {
                 appendLine("Socks5Proxy 127.0.0.1:$upstreamSocksPort")
+                if (!upstreamSocksUser.isNullOrBlank()) {
+                    appendLine("Socks5ProxyUsername $upstreamSocksUser")
+                    appendLine("Socks5ProxyPassword ${upstreamSocksPass.orEmpty()}")
+                }
             }
 
             appendLine("VirtualAddrNetworkIPv4 ${settings.torVirtualAddrNetwork}")

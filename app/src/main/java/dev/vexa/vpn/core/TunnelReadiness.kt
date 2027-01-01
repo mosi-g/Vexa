@@ -21,9 +21,14 @@ object TunnelReadiness {
         port: Int = PROBE_PORT,
 
         attempts: Int = 1,
+
+        // Credentials for an authenticated internal hop (Firefox/
+        // SSH/Tor proxy). Null = present the session front pair,
+        // the historical behaviour for engine backends.
+        credentials: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials? = null,
     ): Boolean {
         repeat(attempts) { i ->
-            if (attempt(socksPort, timeoutMs, host, port)) return true
+            if (attempt(socksPort, timeoutMs, host, port, credentials)) return true
             if (i < attempts - 1) Thread.sleep(700)
         }
         return false
@@ -34,6 +39,7 @@ object TunnelReadiness {
         timeoutMs: Int,
         host: String,
         port: Int,
+        credentials: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials?,
     ): Boolean = runCatching {
         Socket().use { socket ->
             socket.tcpNoDelay = true
@@ -41,7 +47,7 @@ object TunnelReadiness {
             socket.soTimeout = timeoutMs
             val out = socket.getOutputStream()
             val input = socket.getInputStream()
-            if (!socks5Connect(out, input, host, port)) return@runCatching false
+            if (!socks5Connect(out, input, host, port, credentials)) return@runCatching false
 
             out.write(
                 ("HEAD / HTTP/1.1\r\nHost: $host\r\nUser-Agent: Vexa\r\nConnection: close\r\n\r\n")
@@ -55,8 +61,15 @@ object TunnelReadiness {
         false
     }
 
-    private fun socks5Connect(out: OutputStream, input: InputStream, host: String, port: Int): Boolean {
-        val credentials = dev.vexa.vpn.domain.config.LocalProxyAuth.current
+    private fun socks5Connect(
+        out: OutputStream,
+        input: InputStream,
+        host: String,
+        port: Int,
+        explicit: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials?,
+    ): Boolean {
+        val credentials = explicit
+            ?: dev.vexa.vpn.domain.config.LocalProxyAuth.current
         out.write(if (credentials != null) byteArrayOf(0x05, 0x02, 0x00, 0x02) else byteArrayOf(0x05, 0x01, 0x00))
         out.flush()
         val greeting = input.readExactly(2) ?: return false

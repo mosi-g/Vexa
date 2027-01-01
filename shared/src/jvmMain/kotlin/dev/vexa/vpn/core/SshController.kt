@@ -34,6 +34,12 @@ class SshController(
     private val proxySocksPass: String = "",
 
     through: String = "",
+
+    // Internal socket token this bridge demands from its dialer
+    // (the Xray front / a chain inner). Always required: this
+    // loopback listener is an internal hop, never no-auth.
+    // [listenPort] <= 0 binds a kernel-assigned ephemeral port.
+    private val localAuth: dev.vexa.vpn.domain.config.LocalProxyAuth.Credentials,
 ) {
     private val place = SshHostKeys.placeOf(profile.host, profile.port, through)
     private val pinned = profile.hostKey.isNotBlank()
@@ -56,13 +62,14 @@ class SshController(
 
             var bound: ServerSocket? = null
             var boundPort = -1
-            for (candidate in listenPort..maxListenPort) {
+            val candidates = if (listenPort <= 0) listOf(0) else (listenPort..maxListenPort).toList()
+            for (candidate in candidates) {
                 val attempt = ServerSocket()
                 attempt.reuseAddress = true
                 try {
                     attempt.bind(InetSocketAddress(listenHost, candidate))
                     bound = attempt
-                    boundPort = candidate
+                    boundPort = attempt.localPort
                     break
                 } catch (_: Exception) {
                     runCatching { attempt.close() }
@@ -260,11 +267,7 @@ class SshController(
     }
 
     private fun readConnectRequest(input: InputStream, output: OutputStream): Target? {
-        if (input.read() != SOCKS_VERSION) return null
-        val methodCount = input.read()
-        if (methodCount < 0) return null
-        input.readBytes(methodCount)
-        output.sendAll(byteArrayOf(SOCKS_VERSION.toByte(), METHOD_NO_AUTH.toByte()))
+        if (!Socks5ServerAuth.authenticate(input, output, localAuth)) return null
 
         if (input.read() != SOCKS_VERSION) return null
         val command = input.read()
@@ -380,7 +383,6 @@ class SshController(
         const val MAX_ACCEPT_FAILURES = 20
 
         const val SOCKS_VERSION = 0x05
-        const val METHOD_NO_AUTH = 0x00
         const val CMD_CONNECT = 0x01
         const val ADDR_IPV4 = 0x01
         const val ADDR_DOMAIN = 0x03

@@ -19,14 +19,19 @@ class LocalProxyAuthTest {
     }
 
     @Test
-    fun toggleOffMeansNoCredentialsInEitherMode() {
+    fun toggleOffOnlyOpensProxyOnlyFrontTunStaysEphemeral() {
         val off = AppSettings(
             localProxyAuth = false,
             localProxyUsername = "u",
             localProxyPassword = "p",
         )
         assertEquals(LocalProxyAuth.Decision.Off, LocalProxyAuth.decide(off, proxyOnly = true))
-        assertEquals(LocalProxyAuth.Decision.Off, LocalProxyAuth.decide(off, proxyOnly = false))
+        // TUN front is internal: always ephemeral-authenticated,
+        // whatever the user-facing toggle says.
+        assertEquals(
+            LocalProxyAuth.Decision.Ephemeral,
+            LocalProxyAuth.decide(off, proxyOnly = false),
+        )
     }
 
     @Test
@@ -126,7 +131,7 @@ class LocalProxyAuthTest {
             json,
             LocalProxyAuth.Credentials("vexa", "proxypass"),
             port = 10808,
-        )
+        )!!
         // Local SOCKS: password auth, not noauth.
         assertTrue(""""auth":"password"""" in out)
         assertFalse("noauth" in out)
@@ -145,7 +150,7 @@ class LocalProxyAuthTest {
         val out = LocalProxyAuth.secureSingBox(
             json,
             LocalProxyAuth.Credentials("vexa", "proxypass"),
-        )
+        )!!
         assertTrue(""""username":"vexa"""" in out)
         assertTrue(""""password":"proxypass"""" in out)
     }

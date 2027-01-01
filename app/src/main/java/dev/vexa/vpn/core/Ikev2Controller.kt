@@ -45,6 +45,10 @@ object Ikev2Controller {
 
     private const val POLL_INTERVAL_MS = 750L
 
+    private const val NETWORK_SETTLE_MS = 1_500L
+
+    private const val REVERIFY_RETRY_MS = 10_000L
+
     @Volatile
     private var activeRemark: String? = null
 
@@ -57,10 +61,13 @@ object Ikev2Controller {
     // observed exit matches. Weaker than the service engines in
     // two ways, by platform design: other apps' traffic already
     // flows through the platform TUN during the probe (there is
-    // no bridge to withhold), and a failed decision tears the
-    // session down with an error instead of holding traffic —
-    // a blocking TUN of our own would need a separate
-    // VpnService consent this path does not have.
+    // no bridge to withhold, and a blocking TUN of our own would
+    // be revoked the moment the platform session starts, so a
+    // pre-hold cannot cover the probe window), and a failed
+    // decision tears the session down with an error instead of
+    // holding traffic. The Private DNS gate and network-change
+    // re-verification below are detect-and-close for the same
+    // reason.
     @Volatile
     private var exitExpectation = ExitVerification.Expectation()
 
@@ -130,6 +137,30 @@ object Ikev2Controller {
     fun startProvisioned(context: Context, remark: String) {
         val vpnManager = context.getSystemService(android.net.VpnManager::class.java) ?: run {
             VpnManager.onError(context.getString(R.string.ikev2_vpn_manager_unavailable)); return
+        }
+        // Private DNS gate for the platform TUN too: the planner
+        // and the in-app dialog check before provisioning, this
+        // catches the consent-callback path and a setting flipped
+        // in between. The provisioned profile is kept (not
+        // forgotten) so fixing Private DNS does not need a fresh
+        // consent round.
+        val gate = PrivateDnsStatus.decide(context, proxyOnly = false)
+        if (gate is dev.vexa.vpn.domain.config.PrivateDnsGate.Decision.Block) {
+            note(
+                "Private DNS gate: mode=${gate.snapshot.mode} " +
+                    "active=${gate.snapshot.active}; not starting IKEv2",
+            )
+            runCatching {
+                context.getSystemService(android.app.NotificationManager::class.java)?.notify(
+                    VpnNotifications.ALERT_NOTIFICATION_ID,
+                    VpnNotifications(context.applicationContext).buildAlert(
+                        context.getString(R.string.private_dns_title),
+                        context.getString(R.string.private_dns_blocked),
+                    ),
+                )
+            }
+            VpnManager.onError(context.getString(R.string.private_dns_blocked))
+            return
         }
         activeRemark = remark
         VpnManager.activeSessionHasTun = false
@@ -318,6 +349,7 @@ object Ikev2Controller {
     private fun fail(context: Context, reason: String, cause: Throwable?) {
         note("failed: $reason", cause)
         stopMetrics(context)
+        PrivateDnsStatus.clearConfirmation()
         activeRemark = null
         directIpBaseline = null
         exitExpectation = ExitVerification.Expectation()
@@ -328,7 +360,121 @@ object Ikev2Controller {
         VpnManager.onError(reason)
     }
 
+    @Volatile
+    private var networkWatch: android.net.ConnectivityManager.NetworkCallback? = null
+    private var networkJob: Job? = null
+
+    /**
+     * Mid-session network watcher for the platform TUN: on an
+     * underlying-network change, re-check the Private DNS gate
+     * and re-verify the exit (detect-and-close; the platform TUN
+     * cannot be held by us, so a bad decision tears the session
+     * down with the reason shown).
+     */
+    private fun watchNetwork(context: Context) {
+        if (networkWatch != null) return
+        val app = context.applicationContext
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            private var current: android.net.Network? = null
+
+            override fun onAvailable(network: android.net.Network) {
+                val previous = current
+                current = network
+                if (previous == null || previous == network) return
+                networkJob?.cancel()
+                networkJob = metricsScope.launch {
+                    delay(NETWORK_SETTLE_MS)
+                    val remark = activeRemark ?: return@launch
+                    note("network changed; re-checking Private DNS and re-verifying the exit")
+                    val gate = PrivateDnsStatus.decide(app, proxyOnly = false)
+                    if (gate is dev.vexa.vpn.domain.config.PrivateDnsGate.Decision.Block) {
+                        note(
+                            "Private DNS gate (network change): mode=${gate.snapshot.mode} " +
+                                "active=${gate.snapshot.active}; stopping IKEv2",
+                        )
+                        runCatching {
+                            app.getSystemService(android.app.NotificationManager::class.java)?.notify(
+                                VpnNotifications.ALERT_NOTIFICATION_ID,
+                                VpnNotifications(app).buildAlert(
+                                    app.getString(R.string.private_dns_title),
+                                    app.getString(R.string.private_dns_blocked),
+                                ),
+                            )
+                        }
+                        fail(app, app.getString(R.string.private_dns_blocked), null)
+                        return@launch
+                    }
+                    reverifyExit(app, remark)
+                }
+            }
+
+            override fun onLinkPropertiesChanged(
+                network: android.net.Network,
+                linkProperties: android.net.LinkProperties,
+            ) {
+                if (network != current) return
+                networkJob?.cancel()
+                networkJob = metricsScope.launch {
+                    delay(NETWORK_SETTLE_MS)
+                    if (activeRemark == null) return@launch
+                    val gate = PrivateDnsStatus.decide(app, proxyOnly = false)
+                    if (gate is dev.vexa.vpn.domain.config.PrivateDnsGate.Decision.Block) {
+                        note("Private DNS gate (link change); stopping IKEv2")
+                        fail(app, app.getString(R.string.private_dns_blocked), null)
+                    }
+                }
+            }
+        }
+        UnderlyingNetwork.watch(app, callback)
+            .onSuccess { networkWatch = callback }
+            .onFailure { Log.w(TAG, "IKEv2 network watch unavailable", it) }
+    }
+
+    private suspend fun reverifyExit(context: Context, remark: String) {
+        var attempt = 0
+        while (attempt < ExitReverification.MAX_ATTEMPTS) {
+            attempt++
+            // The platform TUN carries this app, so the baseline
+            // is the pre-connect one; it cannot be recaptured
+            // direct mid-session.
+            val exit = dev.vexa.vpn.data.net.ExitProbe.fetch(socksPort = null)
+            val decision = ExitVerification.decide(exitExpectation, directIpBaseline, exit)
+            if (activeRemark != remark) return
+            when (ExitReverification.actionFor(decision, attempt)) {
+                ExitReverification.Action.Continue -> {
+                    val verified = decision as ExitVerification.Decision.Verified
+                    note("exit re-verification: exit ${verified.exit.ip} verified")
+                    return
+                }
+                ExitReverification.Action.Retry -> {
+                    note("exit re-verification attempt $attempt: unverifiable; retrying")
+                    VpnManager.onWarning(
+                        context.getString(R.string.exit_reverify_unverifiable),
+                    )
+                    delay(REVERIFY_RETRY_MS)
+                    if (activeRemark != remark) return
+                }
+                ExitReverification.Action.Close -> {
+                    note("exit re-verification failed: $decision; stopping IKEv2")
+                    fail(context, context.getString(R.string.exit_reverify_failed), null)
+                    return
+                }
+            }
+        }
+    }
+
+    private fun stopNetworkWatch(context: Context?) {
+        networkJob?.cancel()
+        networkJob = null
+        val callback = networkWatch ?: return
+        networkWatch = null
+        (context?.applicationContext ?: notifyContext)?.let {
+            UnderlyingNetwork.unwatch(it, callback)
+        }
+    }
+
     private fun startMetrics(context: Context) {
+        watchNetwork(context)
         if (metricsJob?.isActive == true) return
         val app = context.applicationContext
         notifyContext = app
@@ -377,6 +523,7 @@ object Ikev2Controller {
     }
 
     private fun stopMetrics(context: Context? = null) {
+        stopNetworkWatch(context)
         metricsJob?.cancel()
         metricsJob = null
         synchronized(notifyLock) {
@@ -452,6 +599,7 @@ object Ikev2Controller {
 
     fun stop(context: Context) {
         stopMetrics(context)
+        PrivateDnsStatus.clearConfirmation()
         activeRemark = null
         directIpBaseline = null
         exitExpectation = ExitVerification.Expectation()
@@ -597,6 +745,11 @@ object Ikev2Controller {
         child.addChildSaProposal(
             Ikev2Proposals.parseChild(profile.espProposal) ?: Ikev2Proposals.defaultChild(),
         )
+        // IPv6 is always requested so the platform TUN captures
+        // it when the gateway assigns it; the platform builder
+        // offers no synthetic-ULA capture when it does not, and
+        // the IPv6 setting cannot force a drop here. That is the
+        // documented IKEv2 limit of capture-always.
         child.addInternalAddressRequest(android.system.OsConstants.AF_INET)
             .addInternalAddressRequest(android.system.OsConstants.AF_INET6)
             .addInternalDnsServerRequest(android.system.OsConstants.AF_INET)
