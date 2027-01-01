@@ -27,7 +27,6 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.v.outputs.name }}
-      notes: ${{ steps.notes.outputs.body }}
     steps:
       # persist-credentials: false keeps the token out of .git/config, where
       # build scripts and fetched engine builds could otherwise read it.
@@ -47,22 +46,6 @@ jobs:
             echo "::error::vexa.versionName '$V' is not a plain version string"; exit 1; }
           echo "name=$V" >> "$GITHUB_OUTPUT"
 
-      - name: Read the release notes
-        id: notes
-        run: |
-          set -e
-          V='${{ steps.v.outputs.name }}'
-          file="docs/release-notes/$V.md"
-          if [ -f "$file" ]; then
-            {
-              echo "body<<RELEASE_NOTES_EOF"
-              cat "$file"
-              echo "RELEASE_NOTES_EOF"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "body=Vexa $V — modular cores downloaded in-app, per-section Over Aether, DNS scanner. Based on [ZedSecure](https://github.com/CluvexStudio/ZedSecure) by CluvexStudio (AGPL-3.0); see README and NOTICE." >> "$GITHUB_OUTPUT"
-          fi
-
       # Only the geo data is bundled in the APK. Every engine core is
       # downloadable from the `cores` release (cores.yml builds each
       # one from its own upstream source; tools/build-cores.sh).
@@ -73,6 +56,8 @@ jobs:
         run: bash tools/check-geo.sh
 
       - name: Build (unsigned; this job never sees the signing key)
+        env:
+          VEXA_RELEASE_CERT_SHA256: ${{ vars.VEXA_RELEASE_CERT_SHA256 }}
         run: |
           set -e
           # app/build.gradle.kts only signs the release build when
@@ -80,125 +65,36 @@ jobs:
           # present, so this job can never produce a signed APK.
           [ ! -e keystore.properties ] && [ ! -e release.keystore ] || {
             echo "::error::signing material present in the build job; refusing"; exit 1; }
-          build() { ./gradlew --warning-mode all :app:assembleRelease; }
+          # Release cert pin is mandatory (app/build.gradle.kts):
+          # the public SHA-256 fingerprint of the release signing
+          # certificate, as a repo variable (not a secret).
+          [ -n "$VEXA_RELEASE_CERT_SHA256" ] || {
+            echo "::error::VEXA_RELEASE_CERT_SHA256 repo variable is not set; release packaging refuses to ship without the signing-certificate pin. Set it in Settings > Secrets and variables > Actions > Variables (value: keytool -list -v SHA256 fingerprint of the release cert; docs/BUILD.md)."; exit 1; }
+          build() { ./gradlew --warning-mode all :app:assembleRelease -Pvexa.releaseCertSha256="$VEXA_RELEASE_CERT_SHA256"; }
           build || build
 
-      - name: Stage the unsigned APK for the signing job
+      - name: Stage the unsigned APKs for the signing job
         run: |
           set -e
           mkdir -p unsigned
           V='${{ steps.v.outputs.name }}'
-          src="app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk"
-          [ -f "$src" ] || { echo "::error::$src was not built (expected an unsigned release APK)"; exit 1; }
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          if "$BT/apksigner" verify "$src" >/dev/null 2>&1; then
-            echo "::error::$src is already signed; the build job must produce an unsigned APK"; exit 1
-          fi
-          if unzip -l "$src" | grep -E 'lib/[^ ]*/lib(xray|singbox|sing-box|psiphon|tor|geph|lantern|aether|dnstt|cottendns|masterdns|rakhsh|openconnect|hev|zeptun|zedcore)[^ ]*\.so'; then
-            echo "::error::APK contains native cores; cores must stay downloadable, not bundled"; exit 1
-          fi
-          unzip -l "$src" | grep -F "assets/geoip.dat" >/dev/null || {
-            echo "::error::APK is missing the bundled geo data"; exit 1; }
-          cp "$src" "unsigned/Vexa-$V-arm64-v8a-unsigned.apk"
-          ( cd unsigned && sha256sum "Vexa-$V-arm64-v8a-unsigned.apk" > SHA256SUMS-unsigned.txt )
+          for abi in arm64-v8a armeabi-v7a; do
+            src="app/build/outputs/apk/release/app-$abi-release-unsigned.apk"
+            [ -f "$src" ] || { echo "::error::$src was not built (expected an unsigned release APK)"; exit 1; }
+            if "$BT/apksigner" verify "$src" >/dev/null 2>&1; then
+              echo "::error::$src is already signed; the build job must produce an unsigned APK"; exit 1
+            fi
+            if unzip -l "$src" | grep -E 'lib/[^ ]*/lib(xray|singbox|sing-box|psiphon|tor|geph|lantern|aether|dnstt|cottendns|masterdns|rakhsh|openconnect|hev|zeptun|zedcore)[^ ]*\.so'; then
+              echo "::error::APK contains native cores; cores must stay downloadable, not bundled"; exit 1
+            fi
+            unzip -l "$src" | grep -F "assets/geoip.dat" >/dev/null || {
+              echo "::error::APK is missing the bundled geo data"; exit 1; }
+            cp "$src" "unsigned/Vexa-$V-$abi-unsigned.apk"
+          done
+          ( cd unsigned && sha256sum Vexa-$V-*-unsigned.apk > SHA256SUMS-unsigned.txt )
           ls -l unsigned
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-apk
-          path: unsigned/
-          if-no-files-found: error
-          retention-days: 7
-
-  sign-and-publish:
-    name: Sign and publish (signing key, write token, no repo code)
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      # contents: write publishes the release; actions: read lets
-      # `gh run download` fetch the unsigned APK artifact from the build
-      # job. Nothing else.
-      contents: write
-      actions: read
-    env:
-      V: ${{ needs.build.outputs.version }}
-    steps:
-      # No actions/checkout in this job: nothing from the repository is
-      # executed alongside the signing key. Java is only for apksigner.
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with: { distribution: temurin, java-version: "21" }
-
-      - name: Fetch the unsigned APK from the build job
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          # The version string crosses from the build job; validate it
-          # again here before it is used in paths and the release tag.
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]] || {
-            echo "::error::version '$V' from the build job is not a plain version string"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$V" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match version $V in gradle.properties"; exit 1
-          fi
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-            --name unsigned-apk --dir unsigned
-          ls -l unsigned
-          ( cd unsigned && sha256sum -c SHA256SUMS-unsigned.txt )
-
-      - name: Sign, name them for people, and forget the key
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          set -e
-          umask 077
-          trap 'shred -u release.keystore 2>/dev/null || rm -f release.keystore' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > release.keystore
-          # apksigner cannot infer the keystore type from this filename, so
-          # detect it: JKS starts with the magic feedfeed, PKCS12 is DER.
-          magic=$(od -An -tx1 -N4 release.keystore | tr -d ' \n')
-          case "$magic" in
-            feedfeed) ks_type=JKS ;;
-            30*) ks_type=PKCS12 ;;
-            *) echo "::error::release keystore is neither JKS nor PKCS12 (magic $magic)"; exit 1 ;;
-          esac
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          mkdir -p dist
-          "$BT/zipalign" -p -f 4 "unsigned/Vexa-$V-arm64-v8a-unsigned.apk" aligned.apk
-          "$BT/apksigner" sign \
-            --ks release.keystore --ks-type "$ks_type" \
-            --ks-pass env:KEYSTORE_PASSWORD \
-            --ks-key-alias "$KEY_ALIAS" \
-            --key-pass env:KEY_PASSWORD \
-            --v1-signing-enabled false \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --v4-signing-enabled false \
-            --out "dist/Vexa-$V-arm64-v8a.apk" aligned.apk
-          rm -f aligned.apk
-          for apk in "dist/Vexa-$V-"*.apk; do
-            "$BT/apksigner" verify "$apk"
-            a=$("$BT/apksigner" verify --print-certs "$apk" | grep -m1 'SHA-256' | awk '{print $NF}')
-            b=$("$BT/apksigner" verify --print-certs "dist/Vexa-$V-arm64-v8a.apk" | grep -m1 'SHA-256' | awk '{print $NF}')
-            [ "$a" = "$b" ] || { echo "::error::$apk is signed with a different key"; exit 1; }
-          done
-          ( cd dist && sha256sum "Vexa-$V-"*.apk > SHA256SUMS-android.txt )
-          ls -l dist
-
-      - name: Publish to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ needs.build.outputs.notes }}
-        run: |
-          set -e
-          TAG="v$V"
-          [ -n "$NOTES" ] || { echo "::error::release notes are empty"; exit 1; }
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Vexa $V" --notes "$NOTES"
-          else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Vexa $V" --notes "$NOTES"
-          fi
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/* --clobber
