@@ -521,7 +521,12 @@ go_build() {
   local src=$1 pkg=$2 out=$3 tags=${4:-} ld=${5:-}
   local go; go=$(go_bin)
   log "go build $pkg -> $(basename "$out") (tags: ${tags:-none})"
-  (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH="$GOARCH" \
+  # env(1) is load-bearing: a bare ${GOARM:+GOARM=...} expansion in
+  # assignment-prefix position is NOT parsed as an assignment by
+  # bash -- it (or the next CC=... word when GOARM is empty) becomes
+  # the command name and every Go core dies with exit 127
+  # ("GOARM=7: command not found" / "CC=...: command not found").
+  (cd "$src" && env CGO_ENABLED=1 GOOS=android GOARCH="$GOARCH" \
     ${GOARM:+GOARM="$GOARM"} \
     CC="$(ndk_clang)" CXX="$(ndk_clang)++" \
     GOTOOLCHAIN=auto GOFLAGS=-mod=mod \
@@ -590,7 +595,8 @@ build_xray() {
   # Upstream's documented Android recipe (README, "For Android"):
   # CGO on with the NDK clang, pack-dyn-relocs for old Android loaders.
   log "xray $R_VERSION ($sha): CGO build with $(ndk_clang)"
-  (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH="$GOARCH" \
+  # env(1) for the same GOARM-expansion reason as go_build above.
+  (cd "$src" && env CGO_ENABLED=1 GOOS=android GOARCH="$GOARCH" \
     ${GOARM:+GOARM="$GOARM"} CC="$(ndk_clang)" \
     GOTOOLCHAIN=auto GOFLAGS=-mod=mod \
     GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
