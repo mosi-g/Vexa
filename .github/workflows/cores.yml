@@ -98,3 +98,308 @@ jobs:
         run: |
           set -e
           bash tools/build-cores.sh --resolve > resolved.json
+          cat resolved.json
+          # The published manifests live in the `cores` release, not
+          # in the source tree. Missing release/manifest = first run
+          # (for that ABI). A core is rebuilt when EITHER ABI's
+          # manifest is missing it or behind upstream.
+          mkdir -p prev
+          gh release download cores --repo "$GITHUB_REPOSITORY" \
+               --pattern 'cores-manifest*.json' --dir prev 2>/dev/null || \
+            echo "no cores release/manifest yet; building everything"
+          ls -lh prev || true
+          if [ "$FORCE" = "true" ]; then
+            echo "force requested; rebuilding every core"
+            cores=$(bash tools/build-cores.sh --list | python3 -c \
+              'import json,sys; print(json.dumps(sys.stdin.read().split()))')
+          else
+            arm64=$(bash tools/build-cores.sh --changed \
+                      resolved.json prev/cores-manifest.json)
+            # armeabi-v7a has no aether; resolve its own list so a
+            # missing v7 manifest does not demand an aether build.
+            CORES_ABI=armeabi-v7a bash tools/build-cores.sh --resolve \
+              > resolved-v7.json
+            v7=$(CORES_ABI=armeabi-v7a bash tools/build-cores.sh \
+                      --changed resolved-v7.json \
+                      prev/cores-manifest-armeabi-v7a.json)
+            cores=$(python3 -c \
+              'import json,sys; print(json.dumps(sorted(set(json.loads(sys.argv[1])) | set(json.loads(sys.argv[2])))))' \
+              "$arm64" "$v7")
+          fi
+          echo "cores to build: $cores"
+          echo "cores=$cores" >> "$GITHUB_OUTPUT"
+          if [ "$cores" = "[]" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "all cores are already at their latest upstream version; nothing to build or publish"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build ${{ matrix.core }} (android/${{ matrix.abi }}, from upstream source)
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only the cores the check job found a newer upstream
+        # version for (every core under `force`), for both ABIs.
+        # Aether is arm64-only: no armeabi-v7a job for it.
+        abi: [arm64-v8a, armeabi-v7a]
+        core: ${{ fromJSON(needs.check.outputs.cores) }}
+        exclude:
+          - abi: armeabi-v7a
+            core: aether
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build tools the upstream builds need
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            autoconf automake libtool gettext pkg-config \
+            cmake ninja-build python3 unzip xz-utils
+          ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null || \
+            echo "::warning::no preinstalled NDK under ANDROID_HOME; build-cores.sh will fail if it needs one"
+          go version || true
+          cargo --version || true
+      - name: Build ${{ matrix.core }} (${{ matrix.abi }}) from its upstream source
+        env:
+          CORES_ABI: ${{ matrix.abi }}
+          CORES_OUT: ${{ github.workspace }}/dist
+          CORES_WORK: ${{ github.workspace }}/cores-work
+        run: bash tools/build-cores.sh "${{ matrix.core }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-${{ matrix.abi }}-${{ matrix.core }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  merge:
+    name: Merge cores (repo code, no secrets, read-only token)
+    needs: [check, build]
+    # Merge whatever cores built successfully: one core failing
+    # upstream must not block the rest, and a core whose rebuild
+    # failed keeps its previously published version (the merge step
+    # carries unchanged cores over from the previous release).
+    # This job runs repository code, so it gets NO signing secret
+    # and a read-only token; signing/publishing is the next job,
+    # which runs no repository code at all.
+    if: >-
+      always() && needs.check.outputs.changed == 'true' &&
+      needs.build.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the per-core artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'core-*' --dir parts
+          find parts -type f | sort
+      - name: Fetch the previously published cores (unchanged ones stay)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p prev
+          if gh release download cores --repo "$GITHUB_REPOSITORY" \
+               --dir prev 2>/dev/null; then
+            echo "previous cores release downloaded"
+          else
+            echo "no previous cores release; publishing from scratch"
+          fi
+          ls -lh prev || true
+      - name: Merge rebuilt cores over the published ones (verifies every zip)
+        run: |
+          set -e
+          # One merge per ABI into the same dist: manifest, sums and
+          # zip names are ABI-suffixed, so they never collide.
+          # arm64 first, then armeabi-v7a (prev carries both).
+          bash tools/build-cores.sh --merge parts dist prev
+          CORES_ABI=armeabi-v7a bash tools/build-cores.sh \
+            --merge parts dist prev
+          cat dist/cores-manifest.json
+          cat dist/cores-manifest-armeabi-v7a.json
+          ls -lh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cores-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Sign + publish cores release (secret, no repo code)
+    needs: merge
+    if: needs.merge.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # contents: write publishes the `cores` release;
+      # actions: read lets `gh run download` fetch the artifact.
+      contents: write
+      actions: read
+    env:
+      # Public half pinned in the app (CoreManifestSignature.kt);
+      # public data, embedded here so this job needs no checkout.
+      PINNED_PUBLIC_KEY_BASE64: "0VMSR9jsjOw299uNJdy6M4GtqpfZjCX500IY5dh+XC8="
+      PINNED_PUBLIC_KEY_2_BASE64: "dAfc2E7eInh9evlf+HI428Mdht3BeJhqjEpd40pNxJ0="
+    steps:
+      # Deliberately NO actions/checkout: this job holds the
+      # signing secret and a write token, so it executes only the
+      # inline steps below (openssl + gh), never repository code.
+      - name: Fetch the merged cores artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name cores-dist --dir dist
+          ls -lh dist
+          cat dist/cores-manifest.json
+          cat dist/cores-manifest-armeabi-v7a.json
+      - name: Sign the cores manifests (Ed25519, secrets must match pinned keys)
+        env:
+          CORES_MANIFEST_SIGNING_KEY: ${{ secrets.CORES_MANIFEST_SIGNING_KEY }}
+          CORES_MANIFEST_SIGNING_KEY_2: ${{ secrets.CORES_MANIFEST_SIGNING_KEY_2 }}
+        run: |
+          set -euo pipefail
+          # Inline equivalent of tools/sign-cores-manifest.sh (kept
+          # for local use); fail closed on missing/malformed/
+          # mismatched key, self-verify before publishing.
+          # Two-key overlap: key 1 only = legacy one-line .sig;
+          # key 2 present = "keyId=... sig=..." envelope lines.
+          [ -n "${CORES_MANIFEST_SIGNING_KEY:-}" ] || [ -n "${CORES_MANIFEST_SIGNING_KEY_2:-}" ] || {
+            echo "::error::No manifest signing secret is set; refusing to publish unsigned cores."
+            exit 1
+          }
+          tmp=$(mktemp -d); chmod 700 "$tmp"; trap 'rm -rf "$tmp"' EXIT
+          sign_one() {
+            # $1 secret value, $2 pinned public base64, $3 label
+            printf '%s\n' "$1" | sed 's/\\n/\n/g' > "$tmp/key.pem"
+            chmod 600 "$tmp/key.pem"
+            grep -q -- '-----BEGIN PRIVATE KEY-----' "$tmp/key.pem"
+            openssl pkey -in "$tmp/key.pem" -noout
+            openssl pkey -in "$tmp/key.pem" -text -noout | grep -qi 'ED25519'
+            openssl pkey -in "$tmp/key.pem" -pubout -outform DER -out "$tmp/pub.der"
+            actual=$(tail -c 32 "$tmp/pub.der" | openssl base64 -A)
+            [ "$actual" = "$2" ] || {
+              echo "::error::$3 does not match its public key pinned in the app; refusing to sign."
+              exit 1
+            }
+            openssl pkeyutl -sign -rawin -inkey "$tmp/key.pem" \
+              -in "$MANIFEST" -out "$tmp/sig.bin"
+            [ "$(wc -c < "$tmp/sig.bin" | tr -d ' ')" = "64" ]
+            openssl pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
+            openssl pkeyutl -verify -rawin -pubin -inkey "$tmp/pub.pem" \
+              -sigfile "$tmp/sig.bin" -in "$MANIFEST" >/dev/null
+            openssl base64 -A -in "$tmp/sig.bin"; echo
+          }
+          sign_manifest() {
+            # $1 manifest path; writes $1.sig beside it
+            MANIFEST="$1"
+            : > "$tmp/out.sig"
+            if [ -n "${CORES_MANIFEST_SIGNING_KEY_2:-}" ]; then
+              if [ -n "${CORES_MANIFEST_SIGNING_KEY:-}" ]; then
+                sig1=$(sign_one "$CORES_MANIFEST_SIGNING_KEY" "$PINNED_PUBLIC_KEY_BASE64" CORES_MANIFEST_SIGNING_KEY)
+                printf 'keyId=vexa-cores-1 sig=%s\n' "$sig1" >> "$tmp/out.sig"
+              fi
+              sig2=$(sign_one "$CORES_MANIFEST_SIGNING_KEY_2" "$PINNED_PUBLIC_KEY_2_BASE64" CORES_MANIFEST_SIGNING_KEY_2)
+              printf 'keyId=vexa-cores-2 sig=%s\n' "$sig2" >> "$tmp/out.sig"
+            else
+              sign_one "$CORES_MANIFEST_SIGNING_KEY" "$PINNED_PUBLIC_KEY_BASE64" CORES_MANIFEST_SIGNING_KEY > "$tmp/out.sig"
+            fi
+            cp "$tmp/out.sig" "$MANIFEST.sig"
+            ls -lh "$MANIFEST.sig"
+          }
+          sign_manifest dist/cores-manifest.json
+          sign_manifest dist/cores-manifest-armeabi-v7a.json
+      - name: Generate cores SBOM (provenance from the signed manifest)
+        run: |
+          set -e
+          python3 - <<'PYEOF'
+          import json
+          for manifest, sbom_name in [
+              ("dist/cores-manifest.json", "dist/cores-sbom.json"),
+              ("dist/cores-manifest-armeabi-v7a.json",
+               "dist/cores-sbom-armeabi-v7a.json"),
+          ]:
+            m = json.load(open(manifest))
+            sbom = {
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.5",
+                "metadata": {
+                    "component": {"type": "application", "name": "Vexa cores",
+                                  "bom-ref": "vexa-cores"},
+                    "properties": [
+                        {"name": "vexa:manifestGeneratedAt",
+                         "value": m.get("generatedAt", "")},
+                        {"name": "vexa:abi", "value": m.get("abi", "")},
+                    ],
+                },
+                "components": [
+                    {
+                        "type": "library",
+                        "name": c.get("id", ""),
+                        "version": c.get("version", ""),
+                        "bom-ref": "core:" + c.get("id", ""),
+                        "hashes": [{"alg": "SHA-256", "content": c.get("sha256", "")}],
+                        "externalReferences": [
+                            {"type": "vcs", "url": c.get("sourceUrl", "")},
+                            {"type": "distribution", "url": c.get("asset", "")},
+                        ],
+                        "properties": [
+                            {"name": "vexa:sourceRef", "value": c.get("sourceRef", "")},
+                            {"name": "vexa:sizeBytes",
+                             "value": str(c.get("sizeBytes", ""))},
+                        ],
+                    }
+                    for c in m.get("items", [])
+                ],
+            }
+            json.dump(sbom, open(sbom_name, "w"), indent=2)
+            print("SBOM components:", sbom_name, len(sbom["components"]))
+          PYEOF
+      - name: Publish the cores release (latest build of each only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          notes="Downloadable Vexa cores (android/arm64-v8a + armeabi-v7a; Aether is arm64-only), each built in CI from its own upstream source (see tools/build-cores.sh). The app reads its ABI's manifest from this release (cores-manifest.json / cores-manifest-armeabi-v7a.json), verifies its Ed25519 signature (<manifest>.sig) against the public key pinned in the app, and downloads the cores it needs; no core is bundled in the APK and none is committed in the source tree. sha256/sizeBytes of every zip are in the manifest. Based on ZedSecure by CluvexStudio (AGPL-3.0); see README and NOTICE."
+          if gh release view cores --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit cores --repo "$GITHUB_REPOSITORY" \
+              --title "Vexa cores (android/arm64-v8a + armeabi-v7a)" \
+              --notes "$notes"
+          else
+            gh release create cores --repo "$GITHUB_REPOSITORY" \
+              --title "Vexa cores (android/arm64-v8a + armeabi-v7a)" \
+              --notes "$notes" --latest=false
+          fi
+          gh release upload cores dist/* \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          keep=$(cd dist && ls)
+          gh release view cores --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name' | while read -r asset; do
+            if ! printf '%s\n' "$keep" | grep -qx "$asset"; then
+              echo "deleting stale release asset $asset"
+              gh release delete-asset cores "$asset" \
+                --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          done
+          gh release view cores --repo "$GITHUB_REPOSITORY"

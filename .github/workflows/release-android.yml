@@ -98,3 +98,98 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-apk
+          path: unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-and-publish:
+    name: Sign and publish (signing key, write token, no repo code)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # contents: write publishes the release; actions: read lets
+      # `gh run download` fetch the unsigned APK artifact from the build
+      # job. Nothing else.
+      contents: write
+      actions: read
+    env:
+      V: ${{ needs.build.outputs.version }}
+    steps:
+      # No actions/checkout in this job: nothing from the repository is
+      # executed alongside the signing key. Java is only for apksigner.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "21" }
+
+      - name: Fetch the unsigned APK from the build job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          # The version string crosses from the build job; validate it
+          # again here before it is used in paths and the release tag.
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::version '$V' from the build job is not a plain version string"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$V" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $V in gradle.properties"; exit 1
+          fi
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name unsigned-apk --dir unsigned
+          ls -l unsigned
+          ( cd unsigned && sha256sum -c SHA256SUMS-unsigned.txt )
+
+      - name: Sign, name them for people, and forget the key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          umask 077
+          trap 'shred -u release.keystore 2>/dev/null || rm -f release.keystore' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          # apksigner cannot infer the keystore type from this filename, so
+          # detect it: JKS starts with the magic feedfeed, PKCS12 is DER.
+          magic=$(od -An -tx1 -N4 release.keystore | tr -d ' \n')
+          case "$magic" in
+            feedfeed) ks_type=JKS ;;
+            30*) ks_type=PKCS12 ;;
+            *) echo "::error::release keystore is neither JKS nor PKCS12 (magic $magic)"; exit 1 ;;
+          esac
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p dist
+          for abi in arm64-v8a armeabi-v7a; do
+            "$BT/zipalign" -p -f 4 "unsigned/Vexa-$V-$abi-unsigned.apk" aligned.apk
+            "$BT/apksigner" sign \
+              --ks release.keystore --ks-type "$ks_type" \
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass env:KEY_PASSWORD \
+              --v1-signing-enabled false \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --v4-signing-enabled false \
+              --out "dist/Vexa-$V-$abi.apk" aligned.apk
+            rm -f aligned.apk
+          done
+          for apk in "dist/Vexa-$V-"*.apk; do
+            "$BT/apksigner" verify "$apk"
+            a=$("$BT/apksigner" verify --print-certs "$apk" | grep -m1 'SHA-256' | awk '{print $NF}')
+            b=$("$BT/apksigner" verify --print-certs "dist/Vexa-$V-arm64-v8a.apk" | grep -m1 'SHA-256' | awk '{print $NF}')
+            [ "$a" = "$b" ] || { echo "::error::$apk is signed with a different key"; exit 1; }
+          done
+          ( cd dist && sha256sum "Vexa-$V-"*.apk > SHA256SUMS-android.txt )
+          ls -l dist
+
+      - name: Publish to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG="v$V"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Vexa $V" \
+              --notes "Vexa $V — based on [ZedSecure](https://github.com/CluvexStudio/ZedSecure) by CluvexStudio (AGPL-3.0), Engine cores are not bundled in the APK; the app downloads them from the \`cores\` release of this repository, where each core is built from its own upstream source. See README and NOTICE for full attribution."
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/* --clobber
