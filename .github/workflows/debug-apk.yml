@@ -32,11 +32,11 @@ jobs:
       - name: Debug keystore (stable secret, else ephemeral)
         env:
           # step-scoped on purpose: the secret exists only in this
-        # decode step's env, never job/workflow env. Gradle later
-        # reads app/debug.keystore (it must, to sign), so full
-        # isolation from repo code is impossible; the debug key
-        # only signs .debug builds and grants nothing else.
-        DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          # decode step's env, never job/workflow env. Gradle later
+          # reads app/debug.keystore (it must, to sign), so full
+          # isolation from repo code is impossible; the debug key
+          # only signs .debug builds and grants nothing else.
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > app/debug.keystore
