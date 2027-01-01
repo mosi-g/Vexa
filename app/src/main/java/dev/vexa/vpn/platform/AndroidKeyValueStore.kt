@@ -20,7 +20,7 @@ import java.io.File
  * flags) stay in SharedPreferences.
  *
  * Legacy layout (plaintext / `ks1:` / `zsx:` strings in
- * SharedPreferences or `filesDir/kv/<prefsName>/*.val`) is swept on
+ * SharedPreferences or `filesDir/kv/<prefsName>/<name>.val`) is swept on
  * construction: each entry is opened, sealed, verified to
  * round-trip, and only then replaced (see [KvSealMigration]); the
  * legacy copies are deleted after the sealed file is in place. An
