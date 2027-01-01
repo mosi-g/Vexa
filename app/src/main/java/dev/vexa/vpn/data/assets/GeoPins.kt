@@ -49,12 +49,12 @@ object GeoPins {
         // Keep in sync with tools/cores.txt + tools/cores.sha256
         // (tools/check-geo.sh enforces this in the release workflow).
         (GeoFilesSource.FDeghy to GeoAssets.GEOIP) to Pin(
-            tag = "202612251144",
-            sha256 = "39336930a1d9c785da3633263353363d6a6c174c42e821fcbbe5e6b12472f946",
+            tag = "202701011306",
+            sha256 = "bdaa38978834094a8abc78bb9ab813da1227525ba8ac5357b31312489f9db2df",
         ),
         (GeoFilesSource.FDeghy to GeoAssets.GEOSITE) to Pin(
-            tag = "202612251144",
-            sha256 = "c6f4733e0f5a5feca7855ca3c78e1511cdb98fe0756b386f4ff5f643ef61c79e",
+            tag = "202701011306",
+            sha256 = "964d3edcc2a9a380ac8795d40ab7f7193f33cf8e479fc2f88d1cdf4ecd186d35",
         ),
         // Loyalsoldier / Runetfreedom: deliberately no pin yet, so
         // downloads from them are refused until a reviewed tag+hash
