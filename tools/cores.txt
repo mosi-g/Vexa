@@ -1,1 +1,1 @@
-geo          FDeghy/Iran-v2ray-rules        202612251144
+geo          FDeghy/Iran-v2ray-rules        202701011306
