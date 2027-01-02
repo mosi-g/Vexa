@@ -299,7 +299,7 @@ class MasterDnsController(
     private fun prescreen(p: MasterDnsProfile): MasterDnsProfile {
         val all = MasterDnsProfile.splitResolvers(p.resolvers)
 
-        if (all.size <= PRESCREEN_MIN || all.any { '/' in it }) return p
+        if (all.any { '/' in it }) return p
         val domain = p.domains.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
         // Repeat connects skip prescreen entirely: the previous
         // ranking for this exact resolver list + domain is reused
@@ -310,14 +310,19 @@ class MasterDnsController(
             return p.copy(resolvers = cached.joinToString(","))
         }
         mirrorNote("checking ${all.size} resolvers before the MTU scan…")
+        // Every resolver in the list is tested (no 24/32 cap);
+        // parallelism only bounds how many run at once. All that
+        // answer go to the core's MTU scan, fastest first.
         val fastest = DnsProbe.fastest(
-            all, count = PRESCREEN_KEEP, tunnelDomain = domain, timeoutMs = 900,
+            all, count = all.size, tunnelDomain = domain,
+            timeoutMs = p.resolverPingTimeoutMs.coerceIn(100, 10_000),
+            concurrency = p.resolverParallelism.coerceIn(8, 1000),
         )
         if (fastest.isEmpty()) {
             mirrorNote("no resolver answered the quick check; the client will test all ${all.size}")
             return p
         }
-        mirrorNote("kept the ${fastest.size} fastest of ${all.size} resolvers for the MTU scan")
+        mirrorNote("${fastest.size} of ${all.size} resolvers answered; all of them go to the MTU scan")
         prescreenCacheWrite(all, domain, fastest)
         return p.copy(resolvers = fastest.joinToString(","))
     }
@@ -325,7 +330,9 @@ class MasterDnsController(
     private fun prescreenCacheFile() = File(filesDir, "masterdns/prescreen-cache.txt")
 
     private fun prescreenKey(all: List<String>, domain: String): String =
-        (domain.lowercase() + "|" + all.sorted().joinToString(",")).hashCode().toString()
+        (domain.lowercase() + "|all|" + settings.resolverParallelism + "|" +
+            settings.resolverPingTimeoutMs + "|" +
+            all.sorted().joinToString(",")).hashCode().toString()
 
     private fun prescreenCacheRead(all: List<String>, domain: String): List<String>? {
         val f = prescreenCacheFile()
@@ -336,7 +343,7 @@ class MasterDnsController(
         val at = lines[1].toLongOrNull() ?: return null
         if (System.currentTimeMillis() - at > PRESCREEN_CACHE_TTL_MS) return null
         val cached = lines.drop(2).map { it.trim() }.filter { it in all }
-        return cached.takeIf { it.size >= PRESCREEN_MIN }
+        return cached.takeIf { it.isNotEmpty() }
     }
 
     private fun prescreenCacheWrite(all: List<String>, domain: String, fastest: List<String>) {
@@ -494,11 +501,6 @@ class MasterDnsController(
         val SESSION_FAILED = Regex("""Session initialization failed:\s*(.*)$""")
 
         const val SESSION_FAILURES_TO_GIVE_UP = 3
-
-        const val PRESCREEN_KEEP = 24
-
-        /** Prescreen only pays off above this many resolvers. */
-        const val PRESCREEN_MIN = 12
 
         const val PRESCREEN_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
 

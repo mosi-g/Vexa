@@ -111,21 +111,23 @@ class DnsTunnelController(
             // the fastest-ranked. The probe only ranks NOERROR
             // answers, so forged fast replies from filtering
             // resolvers cannot win the slice.
-            val want = if (normalizeEngine(settings.engine) == ENGINE_COTTENDNS) {
-                RESOLVERS_FOR_CORE
-            } else {
-                RESOLVERS_FOR_DNSTT
-            }
+            val isCotten = normalizeEngine(settings.engine) == ENGINE_COTTENDNS
+            // CottenDNS: every resolver in the list is tested and
+            // every one that answers goes to the core (no 24/32
+            // cap); parallelism only bounds concurrency. dnstt
+            // still probes all but keeps a short ranked list,
+            // since its core takes a single resolver.
+            val want = if (isCotten) configured.size else RESOLVERS_FOR_DNSTT
             val fastest = DnsProbe.fastest(
                 configured,
                 count = want,
                 tunnelDomain = settings.domain,
-                // Same fast prescreen as MasterDNS: 900ms is enough
-                // for a resolver that will carry a tunnel.
-                timeoutMs = 900,
+                timeoutMs = settings.resolverPingTimeoutMs.coerceIn(100, 10_000),
+                concurrency = settings.resolverParallelism.coerceIn(8, 1000),
             )
             // A probe that answers nothing can be a false negative on
-            // a filtered network; still hand the core config entries.
+            // a filtered network; still hand the core config entries
+            // (for CottenDNS, all of them).
             val picked = fastest.ifEmpty { configured.take(want) }
             Log.i(TAG, "config resolvers picked ${picked.size}/${configured.size}: ${picked.joinToString()}")
             settings.copy(resolvers = picked.joinToString(","))
@@ -299,6 +301,10 @@ class DnsTunnelController(
             cmd += listOf(
                 "--encryption-method",
                 encryptionMethod.coerceIn(0, 5).toString(),
+                "--resolver-parallelism",
+                settings.resolverParallelism.coerceIn(8, 1000).toString(),
+                "--resolver-ping-timeout-ms",
+                settings.resolverPingTimeoutMs.coerceIn(100, 10_000).toString(),
             )
         }
         Log.i(TAG, "starting $engine core on $listenAddr (resolvers=$dnsAddr, domain=${settings.domain}" +
@@ -473,7 +479,6 @@ class DnsTunnelController(
             ENGINE_DNSTT to CoreIds.DNSTT,
         )
 
-        private const val RESOLVERS_FOR_CORE = 24
         private const val RESOLVERS_FOR_DNSTT = 8
         private const val CORE_READY_TIMEOUT_MS = 90_000L
 

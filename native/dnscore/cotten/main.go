@@ -40,6 +40,8 @@ func main() {
 	workdir := flag.String("workdir", "", "directory for the generated config and resolver list")
 	_ = flag.String("upstream-socks", "", "unsupported by CottenDNS; must be empty")
 	encMethod := flag.Int("encryption-method", 1, "DATA_ENCRYPTION_METHOD 0..5, must match the server (whitedns.profile encryption_method)")
+	resolverParallelism := flag.Int("resolver-parallelism", 64, "resolvers MTU-tested at once, 8..1000")
+	resolverPingTimeoutMs := flag.Int("resolver-ping-timeout-ms", 900, "resolver ping timeout ms, 100..10000")
 	flag.Parse()
 
 	if *domain == "" {
@@ -93,6 +95,22 @@ func main() {
 	// instantly with UPLOAD_MTU value=0 without a single probe
 	// being sent. These are the bounds the WhiteDNS app ships
 	// (learned from its source, values only).
+	mtuParallelism := *resolverParallelism
+	if mtuParallelism < 8 {
+		mtuParallelism = 8
+	}
+	if mtuParallelism > 1000 {
+		mtuParallelism = 1000
+	}
+	// MTU probes need more room than a plain ping; never go
+	// below the old 2.5s floor.
+	mtuTimeout := float64(*resolverPingTimeoutMs) / 1000.0
+	if mtuTimeout < 2.5 {
+		mtuTimeout = 2.5
+	}
+	if mtuTimeout > 10 {
+		mtuTimeout = 10
+	}
 	toml := fmt.Sprintf(`DOMAINS = [%s]
 ENCRYPTION_KEY = %s
 DATA_ENCRYPTION_METHOD = %d
@@ -106,13 +124,13 @@ MIN_UPLOAD_MTU = 40
 MAX_UPLOAD_MTU = 140
 MIN_DOWNLOAD_MTU = 300
 MAX_DOWNLOAD_MTU = 3000
-MTU_TEST_TIMEOUT_RESOLVERS = 2.5
-MTU_TEST_PARALLELISM_RESOLVERS = 64
+MTU_TEST_TIMEOUT_RESOLVERS = %g
+MTU_TEST_PARALLELISM_RESOLVERS = %d
 MTU_BACKGROUND_PARALLELISM = 1
 FAST_CONNECT = true
 LOG_TO_FILE = false
 LOG_LEVEL = "INFO"
-`, strings.Join(domainList, ", "), tomlString(strings.TrimSpace(*pubkey)), *encMethod, tomlString(host), port)
+`, strings.Join(domainList, ", "), tomlString(strings.TrimSpace(*pubkey)), *encMethod, tomlString(host), port, mtuTimeout, mtuParallelism)
 	configPath := filepath.Join(dir, "client_config.toml")
 	if err := os.WriteFile(configPath, []byte(toml), 0o600); err != nil {
 		log.Fatalf("write config: %v", err)

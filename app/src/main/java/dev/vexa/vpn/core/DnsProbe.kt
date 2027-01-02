@@ -26,6 +26,7 @@ object DnsProbe {
         tunnelDomain: String = "",
 
         fullVerification: Boolean = false,
+        concurrency: Int = CONCURRENCY,
     ): List<String> {
         // Two samples minimum, ranked by the best — the same
         // two-attempt minimum every ping in the app now uses.
@@ -35,7 +36,7 @@ object DnsProbe {
         val domain = tunnelDomain.trim().trim('.').ifBlank { "google.com" }
 
         val ranked = runBlocking(Dispatchers.IO) {
-            hosts.chunked(CONCURRENCY).flatMap { group ->
+            hosts.chunked(concurrency.coerceIn(1, 1000)).flatMap { group ->
                 group.map { entry ->
                     async {
                         val (host, port) = splitHostPort(entry)

@@ -902,6 +902,9 @@
     <string name="master_dns_duplication">Packet duplication</string>
     <string name="master_dns_compression">Compression</string>
     <string name="master_dns_auto_disable">Auto-disable dead resolvers</string>
+    <string name="resolver_parallelism">Resolver MTU parallelism</string>
+    <string name="resolver_parallelism_hint">Every resolver in the list is tested. More parallel tests can make the first connection faster, but may put pressure on the phone.</string>
+    <string name="resolver_ping_timeout">Ping timeout (ms)</string>
     <string name="openconnect_add_title">Add OpenConnect</string>
     <string name="openconnect_server">Server (host or URL)</string>
     <string name="openconnect_protocol">Protocol</string>

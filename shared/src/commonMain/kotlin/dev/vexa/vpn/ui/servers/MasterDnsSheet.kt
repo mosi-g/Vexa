@@ -16,6 +16,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +54,8 @@ fun MasterDnsSheet(
     var duplication by remember { mutableStateOf(initial?.packetDuplication ?: 3) }
     var compression by remember { mutableStateOf(initial?.compression ?: 0) }
     var autoDisable by remember { mutableStateOf(initial?.autoDisableDeadResolvers ?: true) }
+    var parallelism by remember { mutableStateOf(initial?.resolverParallelism ?: 64) }
+    var pingTimeout by remember { mutableStateOf((initial?.resolverPingTimeoutMs ?: 900).toString()) }
     var advancedOpen by remember { mutableStateOf(false) }
     var resolvers by remember { mutableStateOf(initial?.resolvers ?: "") }
 
@@ -108,6 +111,12 @@ fun MasterDnsSheet(
                     resolvers = (list + have).distinct().joinToString("\n")
                 },
             )
+            ResolverTuning(
+                parallelism = parallelism,
+                onParallelism = { parallelism = it },
+                pingTimeoutMs = pingTimeout,
+                onPingTimeoutMs = { pingTimeout = it },
+            )
             TextButton(onClick = { advancedOpen = !advancedOpen }) {
                 Text(stringResource(Res.string.master_dns_advanced))
             }
@@ -157,6 +166,8 @@ fun MasterDnsSheet(
                             packetDuplication = duplication,
                             compression = compression,
                             autoDisableDeadResolvers = autoDisable,
+                            resolverParallelism = parallelism,
+                            resolverPingTimeoutMs = pingTimeout.toIntOrNull()?.coerceIn(100, 10_000) ?: 900,
                         ),
                     )
                 },
@@ -206,5 +217,49 @@ private fun Stepper(labelRes: StringResource, value: Int, min: Int, max: Int, on
             onClick = { if (value < max) onChange(value + 1) },
             enabled = value < max,
         ) { Text("+", style = MaterialTheme.typography.titleLarge) }
+    }
+}
+
+/** WhiteDNS-style network tuning shared by MasterDNS and
+ *  CottenDNS: parallelism slider (8..1000) + numeric ping
+ *  timeout. Every resolver in the list is tested; the slider
+ *  only bounds how many run at once. */
+@Composable
+internal fun ResolverTuning(
+    parallelism: Int,
+    onParallelism: (Int) -> Unit,
+    pingTimeoutMs: String,
+    onPingTimeoutMs: (String) -> Unit,
+) {
+    val steps = listOf(8, 16, 32, 64, 128, 256, 512, 1000)
+    val index = steps.indexOfFirst { it >= parallelism }.let { if (it < 0) steps.lastIndex else it }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(Res.string.resolver_parallelism),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                "$parallelism",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Slider(
+            value = index.toFloat(),
+            onValueChange = { onParallelism(steps[it.toInt().coerceIn(0, steps.lastIndex)]) },
+            valueRange = 0f..steps.lastIndex.toFloat(),
+            steps = steps.size - 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            stringResource(Res.string.resolver_parallelism_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Field(pingTimeoutMs, Res.string.resolver_ping_timeout, placeholder = "900", numeric = true) {
+            onPingTimeoutMs(it.take(5))
+        }
     }
 }

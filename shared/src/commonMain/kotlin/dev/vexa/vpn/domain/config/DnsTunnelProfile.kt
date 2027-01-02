@@ -62,6 +62,14 @@ data class DnsTunnelProfile(
      *  server or the tunnel never handshakes. Default 1 is the
      *  core's own default for profiles that do not carry it. */
     val encryptionMethod: Int = 1,
+
+    /** CottenDNS: how many resolvers are tested at once
+     *  (prescreen ping + core MTU scan). Every resolver in the
+     *  list is tested; this only bounds concurrency. 8..1000. */
+    val resolverParallelism: Int = 64,
+
+    /** CottenDNS prescreen ping timeout per resolver, ms. */
+    val resolverPingTimeoutMs: Int = 900,
 ) {
     val isCottenDns: Boolean get() = engine == ENGINE_COTTENDNS
 

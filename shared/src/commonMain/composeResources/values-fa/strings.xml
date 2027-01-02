@@ -881,6 +881,9 @@
     <string name="master_dns_duplication">تکرار بسته‌ها</string>
     <string name="master_dns_compression">فشرده‌سازی</string>
     <string name="master_dns_auto_disable">غیرفعال‌سازی خودکار ریزالورهای مرده</string>
+    <string name="resolver_parallelism">تست هم‌زمان ریزالورها (MTU)</string>
+    <string name="resolver_parallelism_hint">همهٔ ریزالورهای لیست تست می‌شوند. تست هم‌زمان بیشتر اتصال اول را سریع‌تر می‌کند، ولی ممکن است به گوشی فشار بیاورد.</string>
+    <string name="resolver_ping_timeout">تایم‌اوت پینگ (میلی‌ثانیه)</string>
     <string name="openconnect_add_title">افزودن OpenConnect</string>
     <string name="openconnect_server">سرور (میزبان یا نشانی)</string>
     <string name="openconnect_protocol">پروتکل</string>

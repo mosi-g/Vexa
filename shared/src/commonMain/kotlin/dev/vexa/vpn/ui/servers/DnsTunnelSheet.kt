@@ -231,6 +231,8 @@ fun DnsTunnelSheet(
     var sshServerKey by remember { mutableStateOf(initial?.sshHostKey ?: "") }
     var forwardDns by remember { mutableStateOf(initial?.forwardDnsThroughSsh ?: false) }
     var encryptionMethod by remember { mutableStateOf(initial?.encryptionMethod ?: 1) }
+    var parallelism by remember { mutableStateOf(initial?.resolverParallelism ?: 64) }
+    var pingTimeout by remember { mutableStateOf((initial?.resolverPingTimeoutMs ?: 900).toString()) }
 
     // Standalone DoH (its own add entry, or a legacy profile saved
     // with the DoH transport): only the DoH block below exists.
@@ -281,6 +283,8 @@ fun DnsTunnelSheet(
         sshHostKey = dev.vexa.vpn.core.SshHostKeys.pinsOf(sshServerKey).joinToString(","),
         forwardDnsThroughSsh = forwardDns,
         encryptionMethod = encryptionMethod,
+        resolverParallelism = parallelism,
+        resolverPingTimeoutMs = pingTimeout.toIntOrNull()?.coerceIn(100, 10_000) ?: 900,
     )
 
     ModalBottomSheet(
@@ -558,6 +562,15 @@ fun DnsTunnelSheet(
                         resolvers = (list + have).distinct().joinToString("\n")
                     },
                 )
+
+                if (engine == DnsTunnelProfile.ENGINE_COTTENDNS) {
+                    ResolverTuning(
+                        parallelism = parallelism,
+                        onParallelism = { parallelism = it },
+                        pingTimeoutMs = pingTimeout,
+                        onPingTimeoutMs = { pingTimeout = it },
+                    )
+                }
 
                 Label(Res.string.dns_tunnel_resolver_mode)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

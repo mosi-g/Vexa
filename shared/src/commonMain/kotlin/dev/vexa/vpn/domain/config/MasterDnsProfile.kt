@@ -25,6 +25,14 @@ data class MasterDnsProfile(
     val autoDisableDeadResolvers: Boolean = true,
 
     val logLevel: String = "INFO",
+
+    /** How many resolvers are tested at once (prescreen ping +
+     *  core MTU scan). Every resolver in the list is tested;
+     *  this only bounds concurrency. 8..1000. */
+    val resolverParallelism: Int = 64,
+
+    /** Prescreen ping timeout per resolver, milliseconds. */
+    val resolverPingTimeoutMs: Int = 900,
 ) {
     private fun domainsArray(): String =
         domains.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
@@ -64,8 +72,8 @@ data class MasterDnsProfile(
         // MTU scan: wide parallelism, shorter probe timeout.
         // Prescreen already proved these resolvers answer, and
         // background recheck rescues any false reject.
-        appendLine("MTU_TEST_PARALLELISM = 64")
-        appendLine("MTU_TEST_TIMEOUT = 1.5")
+        appendLine("MTU_TEST_PARALLELISM = ${resolverParallelism.coerceIn(8, 1000)}")
+        appendLine("MTU_TEST_TIMEOUT = ${maxOf(1.5, resolverPingTimeoutMs.coerceIn(100, 10000) / 1000.0)}")
         appendLine("MTU_TEST_RETRIES = 2")
         appendLine("MIN_UPLOAD_MTU = 38")
         appendLine("MIN_DOWNLOAD_MTU = 150")
