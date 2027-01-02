@@ -116,9 +116,20 @@ class SingBoxTest {
         val out = SingBoxConfigs.withCarrierProxy(fullConfig, 1080)
         // Members and the direct outbound dial through the carrier;
         // the selector group itself is left alone.
-        assertTrue(out.contains("\"detour\":\"vexa-carrier\""), out)
-        assertTrue(out.contains("\"tag\":\"vexa-carrier\""), out)
-        assertTrue(out.contains("\"server_port\":1080"), out)
+        // SingBoxJson.encode pretty-prints, so keys carry a space
+        // after the colon; accept either spelling.
+        assertTrue(
+            out.contains(""""detour": "vexa-carrier"""") || out.contains(""""detour":"vexa-carrier""""),
+            out,
+        )
+        assertTrue(
+            out.contains(""""tag": "vexa-carrier"""") || out.contains(""""tag":"vexa-carrier""""),
+            out,
+        )
+        assertTrue(
+            out.contains(""""server_port": 1080""") || out.contains(""""server_port":1080"""),
+            out,
+        )
     }
 
     @Test
