@@ -119,6 +119,7 @@ fun MasterDnsSheet(
                             1 to "Random", 2 to "Round Robin", 3 to "Least Loss",
                             4 to "Lowest Latency", 5 to "Hybrid", 6 to "Loss then Latency",
                             7 to "Least Loss (top random)", 8 to "Least Loss (top round-robin)",
+                            9 to "Common Score (fast connect)",
                         ),
                         selected = balancing,
                         onSelect = { balancing = it },

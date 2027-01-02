@@ -120,6 +120,9 @@ class DnsTunnelController(
                 configured,
                 count = want,
                 tunnelDomain = settings.domain,
+                // Same fast prescreen as MasterDNS: 900ms is enough
+                // for a resolver that will carry a tunnel.
+                timeoutMs = 900,
             )
             // A probe that answers nothing can be a false negative on
             // a filtered network; still hand the core config entries.
@@ -371,7 +374,7 @@ class DnsTunnelController(
                 return -1
             }
             val ok = runCatching {
-                Socket().use { it.connect(InetSocketAddress(listenHost, port), 500) }
+                Socket().use { it.connect(InetSocketAddress(listenHost, port), 200) }
                 true
             }.getOrDefault(false)
             if (ok) {
@@ -379,7 +382,7 @@ class DnsTunnelController(
                 Log.i(TAG, "$engine core SOCKS listening on $listenAddr")
                 return port
             }
-            Thread.sleep(250)
+            Thread.sleep(100)
         }
         lastError = "$engine core did not open its SOCKS port in ${CORE_READY_TIMEOUT_MS / 1000}s" +
             if (engine == ENGINE_COTTENDNS) {
@@ -470,7 +473,7 @@ class DnsTunnelController(
             ENGINE_DNSTT to CoreIds.DNSTT,
         )
 
-        private const val RESOLVERS_FOR_CORE = 32
+        private const val RESOLVERS_FOR_CORE = 24
         private const val RESOLVERS_FOR_DNSTT = 8
         private const val CORE_READY_TIMEOUT_MS = 90_000L
 

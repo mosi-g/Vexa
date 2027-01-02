@@ -3963,9 +3963,9 @@ class VexaVpnService : VpnService() {
         private const val RETRY_MAX_MS = 60_000L
 
 
-        private const val MASTERDNS_IDLE_TIMEOUT_MS = 90_000L
+        private const val MASTERDNS_IDLE_TIMEOUT_MS = 30_000L
 
-        private const val MASTERDNS_MAX_WAIT_MS = 300_000L
+        private const val MASTERDNS_MAX_WAIT_MS = 120_000L
 
         // ---- Connect deadlines, per engine ----
         // Planning (every path: UI, tile, always-on, retry) is

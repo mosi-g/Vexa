@@ -169,7 +169,21 @@ class MasterDnsController(
             val resolversFile = File(dir, "client_resolvers.txt")
             val logFile = File(dir, "client.log")
             configFile.writeText(effective.copy(listenPort = port).toToml(listenHost))
-            resolversFile.writeText(effective.resolversText())
+            // AUTO_SAVE_RANKED_RESOLVERS rewrites this file with the
+            // proven-fastest resolvers first. Do not throw that away:
+            // keep the previous order for resolvers still in the
+            // profile, append any new ones after.
+            val wanted = MasterDnsProfile.splitResolvers(effective.resolvers)
+            val previous = runCatching {
+                if (resolversFile.exists()) {
+                    resolversFile.readLines().map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.startsWith("#") }
+                } else {
+                    emptyList()
+                }
+            }.getOrDefault(emptyList())
+            val ordered = (previous.filter { it in wanted } + wanted).distinct()
+            resolversFile.writeText(ordered.joinToString("\n"))
             runCatching { logFile.delete() }
 
             killProcess()
@@ -217,7 +231,7 @@ class MasterDnsController(
         lastActivityAt = begin
         while (true) {
             if (stopped || !started) return false
-            if (portAccepts(listenHost, boundPort, timeoutMs = 500)) {
+            if (portAccepts(listenHost, boundPort, timeoutMs = 200)) {
                 ready = true
                 lastProbeAt = System.currentTimeMillis()
                 lastProbeOk = true
@@ -246,7 +260,7 @@ class MasterDnsController(
                 }
                 return false
             }
-            try { Thread.sleep(500) } catch (_: InterruptedException) { return false }
+            try { Thread.sleep(100) } catch (_: InterruptedException) { return false }
         }
     }
 
@@ -285,16 +299,56 @@ class MasterDnsController(
     private fun prescreen(p: MasterDnsProfile): MasterDnsProfile {
         val all = MasterDnsProfile.splitResolvers(p.resolvers)
 
-        if (all.size <= PRESCREEN_KEEP || all.any { '/' in it }) return p
+        if (all.size <= PRESCREEN_MIN || all.any { '/' in it }) return p
         val domain = p.domains.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        // Repeat connects skip prescreen entirely: the previous
+        // ranking for this exact resolver list + domain is reused
+        // for a few hours (network paths do not reshuffle hourly),
+        // and the core's own background recheck still validates.
+        prescreenCacheRead(all, domain)?.let { cached ->
+            mirrorNote("reusing cached ranking of ${cached.size} resolvers (prescreen skipped)")
+            return p.copy(resolvers = cached.joinToString(","))
+        }
         mirrorNote("checking ${all.size} resolvers before the MTU scan…")
-        val fastest = DnsProbe.fastest(all, count = PRESCREEN_KEEP, tunnelDomain = domain)
+        val fastest = DnsProbe.fastest(
+            all, count = PRESCREEN_KEEP, tunnelDomain = domain, timeoutMs = 900,
+        )
         if (fastest.isEmpty()) {
             mirrorNote("no resolver answered the quick check; the client will test all ${all.size}")
             return p
         }
         mirrorNote("kept the ${fastest.size} fastest of ${all.size} resolvers for the MTU scan")
+        prescreenCacheWrite(all, domain, fastest)
         return p.copy(resolvers = fastest.joinToString(","))
+    }
+
+    private fun prescreenCacheFile() = File(filesDir, "masterdns/prescreen-cache.txt")
+
+    private fun prescreenKey(all: List<String>, domain: String): String =
+        (domain.lowercase() + "|" + all.sorted().joinToString(",")).hashCode().toString()
+
+    private fun prescreenCacheRead(all: List<String>, domain: String): List<String>? {
+        val f = prescreenCacheFile()
+        if (!f.exists()) return null
+        val lines = runCatching { f.readLines() }.getOrNull() ?: return null
+        if (lines.size < 3) return null
+        if (lines[0] != prescreenKey(all, domain)) return null
+        val at = lines[1].toLongOrNull() ?: return null
+        if (System.currentTimeMillis() - at > PRESCREEN_CACHE_TTL_MS) return null
+        val cached = lines.drop(2).map { it.trim() }.filter { it in all }
+        return cached.takeIf { it.size >= PRESCREEN_MIN }
+    }
+
+    private fun prescreenCacheWrite(all: List<String>, domain: String, fastest: List<String>) {
+        runCatching {
+            val f = prescreenCacheFile()
+            f.parentFile?.mkdirs()
+            f.writeText(
+                prescreenKey(all, domain) + "\n" +
+                    System.currentTimeMillis() + "\n" +
+                    fastest.joinToString("\n") + "\n",
+            )
+        }
     }
 
     private fun mirrorNote(message: String) {
@@ -441,11 +495,16 @@ class MasterDnsController(
 
         const val SESSION_FAILURES_TO_GIVE_UP = 3
 
-        const val PRESCREEN_KEEP = 32
+        const val PRESCREEN_KEEP = 24
+
+        /** Prescreen only pays off above this many resolvers. */
+        const val PRESCREEN_MIN = 12
+
+        const val PRESCREEN_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
 
         const val PROBE_CACHE_MS = 5_000L
 
-        const val LOG_TAIL_BOOT_MS = 700L
+        const val LOG_TAIL_BOOT_MS = 150L
 
         const val LOG_TAIL_READY_MS = 3_000L
     }

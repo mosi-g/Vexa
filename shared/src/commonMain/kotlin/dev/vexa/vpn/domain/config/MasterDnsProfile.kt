@@ -43,11 +43,53 @@ data class MasterDnsProfile(
         appendLine("LISTEN_IP = ${tomlString(listenIp)}")
         appendLine("LISTEN_PORT = $listenPort")
         appendLine("SOCKS5_AUTH = false")
-        appendLine("RESOLVER_BALANCING_STRATEGY = $balancingStrategy")
+        // Test build fast-connect tuning: strategy 3 (least loss)
+        // has no signal before connect; upstream default 9 (common
+        // score) ranks from diagnostics, so map the old default.
+        appendLine("RESOLVER_BALANCING_STRATEGY = ${if (balancingStrategy == 3) 9 else balancingStrategy}")
         appendLine("PACKET_DUPLICATION_COUNT = ${packetDuplication.coerceIn(1, 10)}")
         appendLine("UPLOAD_COMPRESSION_TYPE = $compression")
         appendLine("DOWNLOAD_COMPRESSION_TYPE = $compression")
         appendLine("AUTO_DISABLE_TIMEOUT_SERVERS = $autoDisableDeadResolvers")
+        // --- Fast-connect tuning (test build) ---
+        // FastStart: connect as soon as a minimal working resolver
+        // set is validated; the rest are discovered/rechecked in the
+        // background instead of blocking the connect test.
+        appendLine("RECHECK_INACTIVE_SERVERS_ENABLED = true")
+        // Persist proven-fastest resolvers at the top of the
+        // resolvers file; the controller preserves that order on the
+        // next launch so FastStart boots on proven paths.
+        appendLine("AUTO_SAVE_RANKED_RESOLVERS = true")
+        appendLine("AUTO_REMOVE_LOW_MTU_SERVERS = true")
+        // MTU scan: wide parallelism, shorter probe timeout.
+        // Prescreen already proved these resolvers answer, and
+        // background recheck rescues any false reject.
+        appendLine("MTU_TEST_PARALLELISM = 64")
+        appendLine("MTU_TEST_TIMEOUT = 1.5")
+        appendLine("MTU_TEST_RETRIES = 2")
+        appendLine("MIN_UPLOAD_MTU = 38")
+        appendLine("MIN_DOWNLOAD_MTU = 150")
+        appendLine("MAX_UPLOAD_MTU = 150")
+        appendLine("MAX_DOWNLOAD_MTU = 4000")
+        // Micro-burst qualification delays first connect and only
+        // ranks throughput; runtime balancing feedback covers it.
+        appendLine("MICRO_BURST_TEST_ENABLED = false")
+        appendLine("MAX_ACTIVE_RESOLVERS = 20")
+        // Session setup: race more attempts, retry fast, and do
+        // not sit 60s on SESSION_BUSY.
+        appendLine("SESSION_INIT_RACING_COUNT = 5")
+        appendLine("SESSION_INIT_RETRY_BASE_SECONDS = 0.5")
+        appendLine("SESSION_INIT_RETRY_STEP_SECONDS = 0.5")
+        appendLine("SESSION_INIT_RETRY_LINEAR_AFTER = 3")
+        appendLine("SESSION_INIT_RETRY_MAX_SECONDS = 8.0")
+        appendLine("SESSION_INIT_BUSY_RETRY_INTERVAL_SECONDS = 5.0")
+        appendLine("SETUP_PACKET_DUPLICATION_COUNT = 6")
+        appendLine("STREAM_RESOLVER_FAILOVER_RESEND_THRESHOLD = 2")
+        appendLine("STREAM_RESOLVER_FAILOVER_COOLDOWN = 1.0")
+        appendLine("AUTO_DISABLE_TIMEOUT_WINDOW_SECONDS = 20.0")
+        appendLine("DISPATCHER_IDLE_POLL_INTERVAL_SECONDS = 0.005")
+        appendLine("TUNNEL_PACKET_TIMEOUT_SECONDS = 8.0")
+        appendLine("RUNTIME_STATS_INTERVAL_SECONDS = 0.0")
 
         appendLine("LOG_LEVEL = ${tomlString(if (logLevel.trim().equals("DEBUG", ignoreCase = true)) "DEBUG" else "INFO")}")
     }

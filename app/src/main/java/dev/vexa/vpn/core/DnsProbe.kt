@@ -15,7 +15,7 @@ import kotlin.random.Random
 object DnsProbe {
     private const val TAG = "DnsProbe"
 
-    private const val CONCURRENCY = 24
+    private const val CONCURRENCY = 64
 
     private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -39,8 +39,11 @@ object DnsProbe {
                 group.map { entry ->
                     async {
                         val (host, port) = splitHostPort(entry)
-                        val times = ArrayList<Long>(samples)
-                        repeat(samples) {
+                        // Samples race in parallel: sequential
+                        // samples doubled prescreen latency for no
+                        // extra signal (best-of-N is what ranks).
+                        val times = (1..samples).map {
+                            async {
                             val result = dnsQuery(
                                 server = host,
                                 port = port,
@@ -57,9 +60,12 @@ object DnsProbe {
                             // Failed elapsed) ranked the forgers first and
                             // every engine then talked to dead resolvers.
                             if (result is DnsResult.Ok && result.reply.rcode == 0) {
-                                times += result.reply.elapsedMs
+                                result.reply.elapsedMs
+                            } else {
+                                null
                             }
-                        }
+                            }
+                        }.awaitAll().filterNotNull()
 
                         times.minOrNull()?.let { entry to it }
                     }
