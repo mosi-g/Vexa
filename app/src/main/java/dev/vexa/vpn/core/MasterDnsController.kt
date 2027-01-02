@@ -316,21 +316,25 @@ class MasterDnsController(
             "checking ${merged.size} resolvers before the MTU scan " +
                 "($proven cached, ${merged.size - proven} new from the list)…",
         )
-        // Every resolver in the merged set is tested (no 24/32
-        // cap); parallelism only bounds how many run at once. All
-        // that answer go to the core's MTU scan, fastest first.
-        val fastest = DnsProbe.fastest(
-            merged, count = merged.size, tunnelDomain = domain,
+        // Rank only, never filter: a random-label TXT probe is
+        // not a valid tunnel packet, so real tunnel resolvers may
+        // not answer NOERROR while forging resolvers do. Dropping
+        // non-answerers handed the core only the forgers and every
+        // resolver was rejected in the MTU scan. All merged
+        // resolvers go to the core; the probe only queues them.
+        val (ranked, answered) = DnsProbe.rankedAll(
+            merged, tunnelDomain = domain,
             timeoutMs = p.resolverPingTimeoutMs.coerceIn(100, 10_000),
             concurrency = p.resolverParallelism.coerceIn(8, 1000),
         )
-        if (fastest.isEmpty()) {
-            mirrorNote("no resolver answered the quick check; the client will test all ${merged.size}")
-            return p.copy(resolvers = merged.joinToString(","))
+        mirrorNote(
+            "$answered of ${merged.size} resolvers answered the quick check; " +
+                "all ${ranked.size} go to the MTU scan (probe ranks, core decides)",
+        )
+        if (answered > 0) {
+            ResolverRankCache.write(cacheFile, cacheKey, ranked.take(answered))
         }
-        mirrorNote("${fastest.size} of ${merged.size} resolvers answered; all of them go to the MTU scan")
-        ResolverRankCache.write(cacheFile, cacheKey, fastest)
-        return p.copy(resolvers = fastest.joinToString(","))
+        return p.copy(resolvers = ranked.joinToString(","))
     }
 
     private fun mirrorNote(message: String) {

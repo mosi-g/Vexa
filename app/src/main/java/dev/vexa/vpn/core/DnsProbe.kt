@@ -27,10 +27,9 @@ object DnsProbe {
 
         fullVerification: Boolean = false,
         concurrency: Int = CONCURRENCY,
+        sampleCount: Int = 2,
     ): List<String> {
-        // Two samples minimum, ranked by the best — the same
-        // two-attempt minimum every ping in the app now uses.
-        val samples = if (fullVerification) 3 else 2
+        val samples = if (fullVerification) 3 else sampleCount.coerceIn(1, 3)
         val hosts = candidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (hosts.isEmpty()) return emptyList()
         val domain = tunnelDomain.trim().trim('.').ifBlank { "google.com" }
@@ -75,6 +74,55 @@ object DnsProbe {
         }
         if (ranked.isEmpty()) Log.w(TAG, "no resolver answered with NOERROR for $domain")
         return ranked.take(count).map { it.first }
+    }
+
+    /**
+     * Rank-only probe for tunnel resolvers: answerers first
+     * (fastest first), then every non-answerer in its original
+     * order. Nothing is dropped.
+     *
+     * A random-label TXT query under the tunnel domain is not a
+     * valid tunnel packet, so a resolver that really carries the
+     * tunnel may get SERVFAIL/NXDOMAIN/no answer from the
+     * authoritative server, while a filtering resolver can forge
+     * an instant NOERROR. Filtering the list down to NOERROR
+     * answerers therefore handed the core exactly the resolvers
+     * that cannot tunnel and discarded the ones that can — every
+     * resolver was then rejected in the MTU scan. The core's own
+     * MTU test is the only real verdict; this probe only queues.
+     *
+     * Returns (rankedAll, answeredCount).
+     */
+    fun rankedAll(
+        candidates: List<String>,
+        timeoutMs: Int = 1500,
+        tunnelDomain: String = "",
+        concurrency: Int = CONCURRENCY,
+    ): Pair<List<String>, Int> {
+        val hosts = candidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (hosts.isEmpty()) return emptyList<String>() to 0
+        // One sample and bounded concurrency: this runs over the
+        // whole list right before the core's MTU scan, and a
+        // two-sample burst at slider parallelism (up to 1000)
+        // floods the phone's NAT / the resolvers so the MTU scan
+        // that follows times out on everything. The slider still
+        // controls the core MTU parallelism itself.
+        val answered = fastest(
+            hosts, count = hosts.size, timeoutMs = timeoutMs,
+            tunnelDomain = tunnelDomain,
+            concurrency = concurrency.coerceIn(1, CONCURRENCY),
+            sampleCount = 1,
+        )
+        return rankOrder(hosts, answered) to answered.size
+    }
+
+    /** Pure ordering behind [rankedAll], kept testable. */
+    fun rankOrder(candidates: List<String>, answeredFastestFirst: List<String>): List<String> {
+        val distinct = candidates.distinct()
+        val candidateSet = distinct.toSet()
+        val answered = answeredFastestFirst.distinct().filter { it in candidateSet }
+        val answeredSet = answered.toSet()
+        return answered + distinct.filter { it !in answeredSet }
     }
 
     private fun randomLabel(length: Int): String =

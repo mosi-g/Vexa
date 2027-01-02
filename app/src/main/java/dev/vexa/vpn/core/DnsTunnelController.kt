@@ -132,20 +132,35 @@ class DnsTunnelController(
             // still probes all but keeps a short ranked list,
             // since its core takes a single resolver.
             val want = if (isCotten) merged.size else RESOLVERS_FOR_DNSTT
-            val fastest = DnsProbe.fastest(
-                merged,
-                count = want,
-                tunnelDomain = settings.domain,
-                timeoutMs = settings.resolverPingTimeoutMs.coerceIn(100, 10_000),
-                concurrency = settings.resolverParallelism.coerceIn(8, 1000),
-            )
-            if (cacheFile != null && fastest.isNotEmpty()) {
-                ResolverRankCache.write(cacheFile, cacheKey, fastest)
+            // CottenDNS: rank only, never filter (see
+            // DnsProbe.rankedAll) — non-answerers may be the real
+            // tunnel resolvers. dnstt takes one resolver, so it
+            // keeps the verified-fastest slice.
+            val picked: List<String>
+            if (isCotten) {
+                val (ranked, answered) = DnsProbe.rankedAll(
+                    merged,
+                    tunnelDomain = settings.domain,
+                    timeoutMs = settings.resolverPingTimeoutMs.coerceIn(100, 10_000),
+                    concurrency = settings.resolverParallelism.coerceIn(8, 1000),
+                )
+                if (cacheFile != null && answered > 0) {
+                    ResolverRankCache.write(cacheFile, cacheKey, ranked.take(answered))
+                }
+                picked = ranked
+            } else {
+                val fastest = DnsProbe.fastest(
+                    merged,
+                    count = want,
+                    tunnelDomain = settings.domain,
+                    timeoutMs = settings.resolverPingTimeoutMs.coerceIn(100, 10_000),
+                    concurrency = settings.resolverParallelism.coerceIn(8, 1000),
+                )
+                if (cacheFile != null && fastest.isNotEmpty()) {
+                    ResolverRankCache.write(cacheFile, cacheKey, fastest)
+                }
+                picked = fastest.ifEmpty { merged.take(want) }
             }
-            // A probe that answers nothing can be a false negative on
-            // a filtered network; still hand the core config entries
-            // (for CottenDNS, all of them, cached first).
-            val picked = fastest.ifEmpty { merged.take(want) }
             Log.i(
                 TAG,
                 "config resolvers picked ${picked.size}/${merged.size} " +

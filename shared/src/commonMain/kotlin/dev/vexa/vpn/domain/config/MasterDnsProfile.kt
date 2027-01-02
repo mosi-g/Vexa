@@ -73,7 +73,11 @@ data class MasterDnsProfile(
         // Prescreen already proved these resolvers answer, and
         // background recheck rescues any false reject.
         appendLine("MTU_TEST_PARALLELISM = ${resolverParallelism.coerceIn(8, 1000)}")
-        appendLine("MTU_TEST_TIMEOUT = ${maxOf(1.5, resolverPingTimeoutMs.coerceIn(100, 10000) / 1000.0)}")
+        // 2.5s floor like CottenDNS: an MTU probe is a recursive
+        // round trip with a large TXT answer, and on a filtered
+        // network at high parallelism 1.5s rejected resolvers
+        // that WhiteDNS (longer MTU timeout) accepts.
+        appendLine("MTU_TEST_TIMEOUT = ${maxOf(2.5, resolverPingTimeoutMs.coerceIn(100, 10000) / 1000.0)}")
         appendLine("MTU_TEST_RETRIES = 2")
         appendLine("MIN_UPLOAD_MTU = 38")
         appendLine("MIN_DOWNLOAD_MTU = 150")
