@@ -212,6 +212,13 @@ fun CrossChainSheet(
                     )
                 }
 
+                if (outer?.isDnsBasedTunnel == true) {
+                    Text(
+                        stringResource(Res.string.crosschain_dns_slow_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (inner?.isPsiphon == true) {
                     Text(
                         stringResource(Res.string.crosschain_psiphon_quic_note),

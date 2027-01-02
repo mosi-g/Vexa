@@ -249,29 +249,50 @@ data class VpnProfile(
 
     val isCrossChain: Boolean get() = source is ProfileSource.CrossChain
 
+    /**
+     * Can run first and carry the exit hop through its local SOCKS.
+     * Every engine that exposes a SOCKS listener qualifies, DNS
+     * tunnels included (MasterDNS/CottenDNS/dnstt: TCP only, and
+     * slow). OpenConnect is the exception: it owns the TUN itself
+     * and exposes no SOCKS. A standalone DoH profile is DNS-only
+     * with direct egress, so it cannot carry anything either.
+     * IKEv2 qualifies in both forms: a system-IKEv2 profile is
+     * forced onto sing-box when chained (see StartPlanner), where
+     * its endpoint is an ordinary outbound.
+     */
     val canCarryChain: Boolean
-        get() = when (source) {
+        get() = when (val src = source) {
             is ProfileSource.Link, is ProfileSource.RawJson,
             is ProfileSource.ProxyChain, is ProfileSource.SingBox,
+            is ProfileSource.SingBoxConfig, is ProfileSource.AutoSelect,
             is ProfileSource.Psiphon, is ProfileSource.Tor, is ProfileSource.Aether,
             is ProfileSource.Lantern, is ProfileSource.Geph,
-            is ProfileSource.Firefox -> true
-            else -> ikev2OnSingBox
+            is ProfileSource.Firefox, is ProfileSource.Ssh,
+            is ProfileSource.MasterDns, is ProfileSource.Ikev2 -> true
+            is ProfileSource.DnsTunnel -> !src.settings.isDohOnly
+            else -> false
         }
 
     // Lantern and Geph are deliberately absent here: neither core
     // exposes an upstream-proxy setting, so they can carry a chain
     // but cannot dial through one (no Over Aether for either).
-    // Firefox can: its bridge dials the edge through an upstream
-    // SOCKS when chained (FirefoxController.upstreamSocksPort).
+    // MasterDNS/CottenDNS/dnstt are absent for the same reason:
+    // the process cores take no upstream proxy, and their resolver
+    // traffic is UDP DNS that a SOCKS carrier cannot steer anyway.
+    // Rakhsh lanes likewise dial the peer direct with no upstream
+    // option. OpenConnect owns the TUN and cannot dial through a
+    // carrier. Firefox can: its bridge dials the edge through an
+    // upstream SOCKS when chained (FirefoxController.upstreamSocksPort).
     val canDialThroughProxy: Boolean
         get() = when (source) {
             is ProfileSource.Tor, is ProfileSource.Psiphon -> true
             is ProfileSource.Aether -> true
             is ProfileSource.Firefox -> true
+            is ProfileSource.Ssh, is ProfileSource.Ikev2,
+            is ProfileSource.SingBoxConfig, is ProfileSource.AutoSelect -> true
             is ProfileSource.Link, is ProfileSource.RawJson,
-            is ProfileSource.ProxyChain, is ProfileSource.SingBox -> true
-            else -> ikev2OnSingBox
+            is ProfileSource.ProxyChain, is ProfileSource.SingBox -> !isRakhsh
+            else -> false
         }
 
     val carrierRelaysUdp: Boolean
@@ -279,7 +300,8 @@ data class VpnProfile(
             is ProfileSource.Link, is ProfileSource.RawJson,
             is ProfileSource.ProxyChain, is ProfileSource.SingBox, is ProfileSource.Psiphon,
             is ProfileSource.Aether -> true
-            else -> ikev2OnSingBox
+            // Rakhsh's SOCKS inbound answers UDP ASSOCIATE.
+            else -> isRakhsh || ikev2OnSingBox
         }
 
     fun crossChainSettings(): Pair<String, String>? =

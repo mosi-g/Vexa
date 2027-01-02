@@ -86,6 +86,8 @@ class VexaVpnService : VpnService() {
     private var outerTor: dev.vexa.vpn.core.tor.TorController? = null
     private var outerSsh: SshController? = null
     private var outerDnsTunnel: DnsTunnelController? = null
+    private var outerMasterDns: MasterDnsController? = null
+    private var outerSingBox: SingBoxEngine? = null
     private var crossOuterKind: String? = null
     private var crossInnerKind: String? = null
     private var crossOuterName: String = ""
@@ -1743,15 +1745,29 @@ class VexaVpnService : VpnService() {
      * is an explicit error, never a fake connection.
      */
     private fun startRakhsh(configJson: String, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
+        startRakhshEngine(configJson) { port ->
+            if (port <= 0) stopEverything()
+            else bridgeEngine(descriptor, port, tunMtu, udp = true)
+        }
+    }
+
+    /**
+     * Rakhsh as a chain carrier (or standalone): ready means its
+     * mixed SOCKS port provably carries traffic. The lanes dial
+     * the peer direct -- there is no upstream option -- so Rakhsh
+     * can carry a chain but can never be the exit hop. One native
+     * runtime exists, so it also cannot be both hops at once.
+     */
+    private fun startRakhshEngine(configJson: String, onReady: (Int) -> Unit) {
         val wrapper = runCatching { JSONObject(configJson) }.getOrNull()
         val toml = wrapper?.optString("toml").orEmpty()
         val carrier = wrapper?.optString("carrier").orEmpty()
         val address = wrapper?.optString("address").orEmpty()
         if (toml.isBlank() || carrier.isBlank() || address.isBlank()) {
-            VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return
+            VpnManager.onError(getString(R.string.config_invalid)); onReady(-1); return
         }
         if (!RakhshNativeBridge.isSupported(this)) {
-            VpnManager.onError(getString(R.string.rakhsh_missing)); stopEverything(); return
+            VpnManager.onError(getString(R.string.rakhsh_missing)); onReady(-1); return
         }
         advance(VpnNotifications.Stage.Engine)
         val mark = startMark
@@ -1781,7 +1797,7 @@ class VexaVpnService : VpnService() {
             }
             if (runtime == null) {
                 VpnManager.onError(getString(R.string.rakhsh_invalid, "runtime config"))
-                stopEverything(); return@launch
+                onReady(-1); return@launch
             }
             rakhshConfigFile = runtime
             if (stopRequests.get() != mark) {
@@ -1798,16 +1814,16 @@ class VexaVpnService : VpnService() {
                         getString(R.string.rakhsh_start_failed, rc)
                     },
                 )
-                stopEverything(); return@launch
+                onReady(-1); return@launch
             }
             rakhshStarted = true
             if (!awaitRakhshReady(port, mark)) {
                 if (stopRequests.get() != mark) return@launch
                 VpnManager.onError(getString(R.string.rakhsh_timeout))
-                stopEverything(); return@launch
+                onReady(-1); return@launch
             }
             if (stopRequests.get() != mark || !rakhshStarted) return@launch
-            bridgeEngine(descriptor, port, tunMtu, udp = true)
+            onReady(port)
         }
     }
 
@@ -3035,7 +3051,8 @@ class VexaVpnService : VpnService() {
             geph != null || outerGeph != null || firefox != null || outerFirefox != null ||
             ssh != null || openConnect != null || singBox != null ||
             outerPsiphon != null || outerTor != null || outerSsh != null ||
-            outerDnsTunnel != null || rakhshStarted ||
+            outerDnsTunnel != null || outerMasterDns != null || outerSingBox != null ||
+            rakhshStarted ||
             XrayController.isRunning || FrontCore.isRunning
 
     private fun stopEngines() {
@@ -3074,6 +3091,8 @@ class VexaVpnService : VpnService() {
         outerTor?.stop(); outerTor = null
         outerSsh?.stop(); outerSsh = null
         outerDnsTunnel?.stop(); outerDnsTunnel = null
+        outerMasterDns?.stop(); outerMasterDns = null
+        outerSingBox?.stop(); outerSingBox = null
     }
 
     private fun resetSessionState() {
@@ -3568,7 +3587,8 @@ class VexaVpnService : VpnService() {
     private fun engineAlive(k: String?, outer: Boolean): Boolean = when (k) {
         VpnManager.KIND_PSIPHON -> (if (outer) outerPsiphon else psiphon)?.isRunning == true
         VpnManager.KIND_DNS_TUNNEL -> (if (outer) outerDnsTunnel else dnsTunnel)?.isRunning == true
-        VpnManager.KIND_MASTERDNS -> masterDns?.isRunning == true
+        VpnManager.KIND_MASTERDNS -> (if (outer) outerMasterDns else masterDns)?.isRunning == true
+        VpnManager.KIND_SINGBOX -> (if (outer) outerSingBox else singBox)?.isRunning == true
         VpnManager.KIND_TOR -> (if (outer) outerTor else tor)?.isRunning == true
         VpnManager.KIND_SSH -> (if (outer) outerSsh else ssh)?.isRunning == true
         VpnManager.KIND_AETHER -> (if (outer) outerAether else aether)?.isRunning == true
@@ -3712,23 +3732,150 @@ class VexaVpnService : VpnService() {
             VpnManager.KIND_GEPH -> startGephEngine(outer = true, configJson = config, onReady = onReady)
             VpnManager.KIND_FIREFOX -> startFirefoxEngine(outer = true, configJson = config, onReady = onReady)
             VpnManager.KIND_DNS_TUNNEL -> {
+                // CottenDNS/dnstt as carrier: TCP only and slow,
+                // but a real SOCKS hop. A profile with SSH-over-DNS
+                // keeps that layer: the exit dials through the SSH
+                // SOCKS, which itself rides the DNS tunnel.
                 val p = runCatching {
                     kotlinx.serialization.json.Json.decodeFromString(
                         dev.vexa.vpn.domain.config.DnsTunnelProfile.serializer(), config,
                     )
                 }.getOrNull() ?: return onReady(-1)
-                scope.launch {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val c = DnsTunnelController(
                         p,
                         listenPort = 0,
                         maxListenPort = 0,
                         context = this@VexaVpnService,
                         workDir = java.io.File(filesDir, "dnscore"),
+                        onEncryptionMethodProven = { method ->
+                            persistDnsTunnelMethod(p, method)
+                        },
                     )
                     outerDnsTunnel = c
-                    onReady(c.start())
+                    val port = c.start()
+                    if (port < 0) {
+                        onTunnelFailed(
+                            engineFailed(R.string.crosschain_outer_failed, c.lastError) +
+                                " (" + crossOuterName.ifBlank { engineLabel(outerKind) } + ")",
+                        )
+                        return@launch
+                    }
+                    if (p.sshEnabled && p.sshHost.isNotBlank()) {
+                        val sshController = SshController(
+                            profile = dev.vexa.vpn.domain.config.SshProfile(
+                                host = p.sshHost,
+                                port = p.sshPort,
+                                username = p.sshUsername,
+                                authType = p.sshAuthType,
+                                password = p.sshPassword,
+                                privateKey = p.sshPrivateKey,
+                                keyPassphrase = p.sshKeyPassphrase,
+                                hostKey = p.sshHostKey,
+                            ),
+                            cipher = settings.sshCipher,
+                            compression = settings.sshCompression,
+                            listenPort = 0,
+                            maxListenPort = 0,
+                            localAuth = internalAuth(),
+                            proxySocksHost = "127.0.0.1",
+                            proxySocksPort = port,
+                            proxySocksUser = p.socksUser,
+                            proxySocksPass = p.socksPass,
+                            through = p.domain,
+                        )
+                        outerSsh = sshController
+                        val sshPort = sshController.start()
+                        if (sshPort < 0) {
+                            onTunnelFailed(
+                                engineFailed(R.string.engine_failed_ssh_over_dns, sshController.lastError),
+                            )
+                            return@launch
+                        }
+                        dev.vexa.vpn.domain.config.InternalSocketAuth
+                            .registerPort(sshPort, internalAuth())
+                        // The hop the exit dials is the SSH layer,
+                        // which demands the internal token.
+                        crossOuterKind = VpnManager.KIND_SSH
+                        onReady(sshPort)
+                    } else {
+                        onReady(port)
+                    }
                 }
             }
+            VpnManager.KIND_MASTERDNS -> {
+                // MasterDNS as carrier: same TCP-only SOCKS hop as
+                // CottenDNS. Ready means the core's SOCKS port is
+                // open after its MTU scan + session setup.
+                val p = runCatching {
+                    kotlinx.serialization.json.Json.decodeFromString(
+                        dev.vexa.vpn.domain.config.MasterDnsProfile.serializer(), config,
+                    )
+                }.getOrNull() ?: return onReady(-1)
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val c = MasterDnsController(
+                        p, this@VexaVpnService, filesDir,
+                        listenPort = 0,
+                        maxListenPort = 0,
+                        onEncryptionMethodProven = { method ->
+                            persistMasterDnsMethod(p, method)
+                        },
+                    )
+                    outerMasterDns = c
+                    val port = c.startWithAutoMethod(
+                        MASTERDNS_IDLE_TIMEOUT_MS, MASTERDNS_MAX_WAIT_MS,
+                    )
+                    if (port < 0) {
+                        if (!c.stopped) {
+                            onTunnelFailed(
+                                masterDnsError(c) +
+                                    " (" + crossOuterName.ifBlank { engineLabel(outerKind) } + ")",
+                            )
+                        }
+                    } else {
+                        onReady(port)
+                    }
+                }
+            }
+            VpnManager.KIND_SINGBOX -> {
+                // Full sing-box config as carrier: its prepared
+                // loopback mixed inbound is the hop, token-secured.
+                val secured = dev.vexa.vpn.domain.config.LocalProxyAuth
+                    .secureSingBox(config, internalAuth())
+                if (secured == null) {
+                    VpnManager.onError(getString(R.string.config_invalid))
+                    onReady(-1)
+                    return
+                }
+                val engine = SingBoxEngine(
+                    service = this,
+                    session = crossOuterName.ifBlank { "sing-box carrier" },
+                    settings = settings,
+                    onLog = { LogBus.append(it) },
+                    onStopped = { reason -> onTunnelFailed(reason) },
+                )
+                outerSingBox = engine
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val port = runCatching { engine.start(secured) }.getOrElse { e ->
+                        Log.e(TAG, "sing-box carrier failed to start", e)
+                        -1
+                    }
+                    if (outerSingBox !== engine) return@launch
+                    if (port > 0) {
+                        dev.vexa.vpn.domain.config.InternalSocketAuth
+                            .registerPort(port, internalAuth())
+                        onReady(port)
+                    } else {
+                        onTunnelFailed(
+                            getString(
+                                R.string.chain_carrier_failed,
+                                crossOuterName.ifBlank { engineLabel(outerKind) },
+                            ),
+                        )
+                    }
+                }
+            }
+            StartPlanner.KIND_RAKHSH -> startRakhshEngine(config, onReady)
 
             else -> {
                 // Random port, internal token on every loopback
@@ -3773,31 +3920,55 @@ class VexaVpnService : VpnService() {
                 config,
                 upstreamPort = carrierPort,
                 upstreamAuth = carrierAuthFor(crossOuterKind),
-                tcpOnlyUpstream = crossOuterKind == VpnManager.KIND_TOR || crossOuterKind == VpnManager.KIND_PSIPHON ||
-                    crossOuterKind == VpnManager.KIND_LANTERN || crossOuterKind == VpnManager.KIND_GEPH,
+                tcpOnlyUpstream = crossOuterKind in TCP_ONLY_CARRIERS,
                 outer = false,
             ) { port -> bridgeEngine(descriptor, port, tunMtu, udp = true) }
-            VpnManager.KIND_DNS_TUNNEL -> {
-                val p = runCatching {
-                    kotlinx.serialization.json.Json.decodeFromString(
-                        dev.vexa.vpn.domain.config.DnsTunnelProfile.serializer(), config,
+            VpnManager.KIND_SINGBOX -> {
+                // Full sing-box config as exit: every outbound,
+                // endpoint and DNS server is detoured through the
+                // carrier SOCKS (fail closed when nothing can be).
+                val patched = runCatching {
+                    dev.vexa.vpn.domain.config.SingBoxConfigs.withCarrierProxy(
+                        config, carrierPort, carrierAuthFor(crossOuterKind),
                     )
                 }.getOrNull()
-                if (p == null) { VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return }
-                scope.launch {
-                    val c = DnsTunnelController(
-                        p,
-                        listenPort = 0,
-                        maxListenPort = 0,
-                        context = this@VexaVpnService,
-                        workDir = java.io.File(filesDir, "dnscore"),
-                        upstreamSocks = "127.0.0.1:$carrierPort",
-                        upstreamSocksUser = carrierAuthFor(crossOuterKind)?.user.orEmpty(),
-                        upstreamSocksPass = carrierAuthFor(crossOuterKind)?.pass.orEmpty(),
-                    )
-                    dnsTunnel = c
-                    bridgeEngine(descriptor, c.start(), tunMtu)
+                val secured = patched?.let {
+                    dev.vexa.vpn.domain.config.LocalProxyAuth.secureSingBox(it, internalAuth())
                 }
+                if (secured == null) {
+                    VpnManager.onError(getString(R.string.config_invalid))
+                    stopEverything(); return
+                }
+                val engine = SingBoxEngine(
+                    service = this,
+                    session = crossInnerName.ifBlank { "sing-box exit" },
+                    settings = settings,
+                    onLog = { LogBus.append(it) },
+                    onStopped = { reason -> onTunnelFailed(reason) },
+                )
+                singBox = engine
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val port = runCatching { engine.start(secured) }.getOrElse { e ->
+                        Log.e(TAG, "sing-box exit failed to start", e)
+                        -1
+                    }
+                    if (singBox !== engine) return@launch
+                    bridgeEngine(descriptor, port, tunMtu, engineAuth = internalAuth())
+                }
+            }
+            VpnManager.KIND_DNS_TUNNEL, VpnManager.KIND_MASTERDNS,
+            VpnManager.KIND_LANTERN, VpnManager.KIND_GEPH,
+            VpnManager.KIND_OPENCONNECT, StartPlanner.KIND_RAKHSH -> {
+                // No upstream-proxy setting in these cores: running
+                // them here would dial direct around the carrier.
+                // The planner rejects them; this is the backstop.
+                VpnManager.onError(
+                    getString(
+                        R.string.crosschain_bad_dialer,
+                        crossInnerName.ifBlank { engineLabel(innerKind) },
+                    ),
+                )
+                stopEverything(); return
             }
             VpnManager.KIND_SSH -> {
                 val p = runCatching {
@@ -3940,7 +4111,16 @@ class VexaVpnService : VpnService() {
 
         private val ENGINE_INNERS = setOf(
             VpnManager.KIND_DNS_TUNNEL, VpnManager.KIND_SSH, VpnManager.KIND_TOR, VpnManager.KIND_PSIPHON,
-            VpnManager.KIND_AETHER, VpnManager.KIND_FIREFOX,
+            VpnManager.KIND_AETHER, VpnManager.KIND_FIREFOX, VpnManager.KIND_SINGBOX,
+        )
+
+        /** Carriers whose SOCKS hop relays TCP only. */
+        private val TCP_ONLY_CARRIERS = setOf(
+            VpnManager.KIND_TOR, VpnManager.KIND_PSIPHON,
+            VpnManager.KIND_LANTERN, VpnManager.KIND_GEPH,
+            VpnManager.KIND_DNS_TUNNEL, VpnManager.KIND_MASTERDNS,
+            VpnManager.KIND_SSH, VpnManager.KIND_FIREFOX,
+            VpnManager.KIND_SINGBOX,
         )
 
         private const val ZEPTUN_PROOF_MS = 6_000L

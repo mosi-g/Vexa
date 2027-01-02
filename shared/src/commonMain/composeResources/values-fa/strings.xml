@@ -568,6 +568,9 @@
     <string name="psiphon_mode">حالت</string>
     <string name="psiphon_workers">ورکرها</string>
     <string name="psiphon_workers_hint">سایفون هم‌زمان چند تونل را امتحان می‌کند. ورکر بیشتر معمولاً سریع‌تر وصل می‌شود، ولی باتری و دیتای بیشتری مصرف می‌کند.</string>
+    <string name="psiphon_cdn_ips">IPهای CDN (اختیاری)</string>
+    <string name="psiphon_cdn_sni">دامنهٔ CDN / SNI (اختیاری)</string>
+    <string name="psiphon_cdn_hint">IPهای لبهٔ CDN و دامنه‌ای (SNI) که به آن‌ها نشان داده می‌شود، با کاما جدا کن. خالی بگذار تا سایفون از آدرس‌های فرانتینگ خودش استفاده کند.</string>
     <string name="lantern_add_title">افزودن Lantern</string>
     <string name="lantern_added">Lantern اضافه شد</string>
     <string name="lantern_sheet_title">سرور Lantern</string>
@@ -1067,8 +1070,8 @@
     <string name="crosschain_carrier_hint">اول اجرا می‌شود. ترافیک آن چیزی است که ناظر شبکه می‌بیند.</string>
     <string name="crosschain_exit">خروجی</string>
     <string name="crosschain_exit_hint">از داخل حامل به سرور خودش وصل می‌شود. ترافیک شما از سرور آن بیرون می‌آید.</string>
-    <string name="crosschain_no_carriers">هیچ پروفایلی اینجا نمی‌تواند حامل باشد. فقط سرورهای Xray و سایفون و تور می‌توانند حامل باشند.</string>
-    <string name="crosschain_no_exits">هیچ پروفایلی اینجا نمی‌تواند از داخل تونل دیگری وصل شود. فقط سرورهای Xray و سایفون و تور می‌توانند خروجی باشند.</string>
+    <string name="crosschain_no_carriers">هیچ پروفایلی اینجا نمی‌تواند حامل باشد.</string>
+    <string name="crosschain_no_exits">هیچ پروفایلی اینجا نمی‌تواند از داخل تونل دیگری وصل شود. MasterDNS و CottenDNS و Lantern و Geph و Rakhsh و OpenConnect فقط حامل می‌شوند، نه خروجی.</string>
     <string name="crosschain_summary">مسیر ترافیک: دستگاه ← %1$s ← %2$s ← اینترنت</string>
     <string name="crosschain_same_profile">دو پروفایل متفاوت انتخاب کنید</string>
     <string name="crosschain_psiphon_quic_note">وقتی سایفون از داخل تونل دیگری اجرا شود پروتکل‌های QUIC آن کنار گذاشته می‌شوند، چون UDP از پروکسی TCP رد نمی‌شود.</string>

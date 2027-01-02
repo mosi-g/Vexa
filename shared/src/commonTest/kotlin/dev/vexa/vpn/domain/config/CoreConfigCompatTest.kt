@@ -24,12 +24,27 @@ class CoreConfigCompatTest {
                 PsiphonProfile(mode = mode, cdnIps = "1.2.3.4", cdnSni = "example.com"),
                 "/tmp/psiphon", 1080, 8080,
             )
+            // Fork protocol names are fatal on the upstream core;
+            // the dial-override keys are ignored by it.
             assertFalse(config.contains("FRONTED-MEEK-CDN"), mode)
-            assertFalse(config.contains("FrontedMeek"), mode)
             assertFalse(config.contains("AggressiveEstablishment"), mode)
+            if (mode == PsiphonConfigBuilder.MODE_CDN ||
+                mode == PsiphonConfigBuilder.MODE_CDN_AUTO
+            ) {
+                assertTrue(config.contains("FrontedMeekDialOverrides"), mode)
+                assertTrue(config.contains("1.2.3.4"), mode)
+                assertTrue(config.contains("example.com"), mode)
+            } else {
+                assertFalse(config.contains("FrontedMeek"), mode)
+            }
         }
         val cdn = PsiphonConfigBuilder.build(PsiphonProfile(mode = "cdn"), "/tmp/p", 1, 2)
         assertTrue(cdn.contains("FRONTED-MEEK-OSSH"))
+        // Empty manual fields emit no overrides; typos are invalid.
+        assertFalse(cdn.contains("FrontedMeekDialOverrides"))
+        assertTrue(PsiphonConfigBuilder.isValid("cdn", "1.2.3.4, 5.6.7.0/24", "example.com"))
+        assertFalse(PsiphonConfigBuilder.isValid("cdn", "999.1.1.1", "example.com"))
+        assertFalse(PsiphonConfigBuilder.isValid("cdn", "1.2.3.4", "not a domain"))
     }
 
     @Test

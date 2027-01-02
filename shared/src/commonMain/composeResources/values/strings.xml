@@ -575,6 +575,9 @@
     <string name="psiphon_mode">Mode</string>
     <string name="psiphon_workers">Workers</string>
     <string name="psiphon_workers_hint">How many tunnels Psiphon tries to establish at the same time. More workers usually connect faster, but use more battery and data.</string>
+    <string name="psiphon_cdn_ips">CDN IPs (optional)</string>
+    <string name="psiphon_cdn_sni">CDN domain / SNI (optional)</string>
+    <string name="psiphon_cdn_hint">Manual CDN edge IPs and the domain (SNI) to present to them, separated by commas. Leave empty to let Psiphon use its own fronting addresses.</string>
     <string name="lantern_add_title">Add Lantern</string>
     <string name="lantern_added">Lantern added</string>
     <string name="lantern_sheet_title">Lantern server</string>
@@ -1089,8 +1092,8 @@
     <string name="crosschain_carrier_hint">Runs first. Its traffic is what an observer on the network sees.</string>
     <string name="crosschain_exit">Exit</string>
     <string name="crosschain_exit_hint">Dials its own server through the carrier. Its server is where your traffic comes out.</string>
-    <string name="crosschain_no_carriers">No profile here can carry another tunnel. Only Xray servers, Psiphon and Tor can be a carrier.</string>
-    <string name="crosschain_no_exits">No profile here can dial through another tunnel. Only Xray servers, Psiphon and Tor can be an exit.</string>
+    <string name="crosschain_no_carriers">No profile here can carry another tunnel.</string>
+    <string name="crosschain_no_exits">No profile here can dial through another tunnel. MasterDNS, CottenDNS, Lantern, Geph, Rakhsh and OpenConnect can only be a carrier, not an exit.</string>
     <string name="crosschain_summary">Traffic goes: device → %1$s → %2$s → internet</string>
     <string name="crosschain_same_profile">Pick two different profiles</string>
     <string name="crosschain_psiphon_quic_note">Psiphon drops its QUIC protocols when it runs through another tunnel, because UDP cannot cross a TCP proxy.</string>

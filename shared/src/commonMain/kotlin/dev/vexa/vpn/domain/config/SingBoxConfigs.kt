@@ -153,6 +153,72 @@ object SingBoxConfigs {
         )
     }
 
+    const val CARRIER_TAG = "vexa-carrier"
+
+    /**
+     * Repoint a full sing-box config at a cross-chain carrier SOCKS:
+     * every outbound/endpoint/DNS server that would dial direct gets
+     * `detour` to a fresh socks outbound for the carrier, including
+     * `direct` outbounds (their dial then exits from the carrier,
+     * never around it). Selector/urltest groups are left alone --
+     * their members are patched. Block/dns outbounds and local DNS
+     * servers do not dial. Fail closed: a config with nothing
+     * patchable throws instead of running direct outside the carrier.
+     */
+    fun withCarrierProxy(
+        json: String,
+        carrierPort: Int,
+        carrierAuth: LocalProxyAuth.Credentials? = null,
+    ): String {
+        val root = SingBoxJson.parse(json) as? JsonObject
+            ?: throw IllegalArgumentException("the sing-box config is not a JSON object")
+        var patched = 0
+        fun patch(element: JsonElement, skipTypes: Set<String>): JsonElement {
+            val obj = element as? JsonObject ?: return element
+            val type = obj.string("type")?.lowercase()
+            if (type == null || type in skipTypes) return element
+            if (obj.string("detour")?.isNotBlank() == true) return element
+            patched++
+            return JsonObject(obj + ("detour" to JsonPrimitive(CARRIER_TAG)))
+        }
+        val outbounds = (root["outbounds"] as? JsonArray).orEmpty()
+            .filterNot { (it as? JsonObject)?.string("tag") == CARRIER_TAG }
+            .map { patch(it, setOf("block", "dns", "selector", "urltest")) }
+        val endpoints = (root["endpoints"] as? JsonArray).orEmpty()
+            .map { patch(it, emptySet()) }
+        if (patched == 0) {
+            throw IllegalStateException(
+                "sing-box config has no outbound to attach the carrier to; " +
+                    "refusing to run it direct outside the carrier",
+            )
+        }
+        val carrier = buildJsonObject {
+            put("type", "socks")
+            put("tag", CARRIER_TAG)
+            put("server", "127.0.0.1")
+            put("server_port", carrierPort)
+            put("version", "5")
+            carrierAuth?.let {
+                put("username", it.user)
+                put("password", it.pass)
+            }
+        }
+        val dns = root["dns"] as? JsonObject
+        val newDns = dns?.let { d ->
+            val servers = (d["servers"] as? JsonArray)?.map {
+                patch(it, setOf("local", "fakeip", "dhcp", "mdns"))
+            }
+            if (servers == null) d else JsonObject(d + ("servers" to JsonArray(servers)))
+        }
+        val out = JsonObject(buildMap {
+            putAll(root)
+            put("outbounds", JsonArray(outbounds + carrier))
+            if (root["endpoints"] != null) put("endpoints", JsonArray(endpoints))
+            newDns?.let { put("dns", it) }
+        })
+        return SingBoxJson.encode(out)
+    }
+
     fun localPortOf(json: String): Int? {
         val inbounds = (SingBoxJson.parse(json) as? JsonObject)?.let(::inboundsOf).orEmpty()
         return inbounds.firstOrNull {

@@ -57,11 +57,15 @@ object PsiphonConfigBuilder {
     fun snapWorkers(raw: Int): Int =
         WORKERS.minByOrNull { kotlin.math.abs(it - raw) } ?: DEFAULT_WORKERS
 
-    // Fronted-meek family only. The FRONTED-MEEK-CDN-* names and the
-    // FrontedMeekCDN*/dial-override keys are Shir o Khorshid fork
-    // additions: upstream psiphon-tunnel-core rejects the protocol
-    // names at config load (fatal) and ignores the keys, so cdn and
-    // cdn-auto both mean "fronted-meek only" on the upstream core.
+    // Fronted-meek family only. The FRONTED-MEEK-CDN-* protocol
+    // names are Shir o Khorshid fork additions and upstream
+    // psiphon-tunnel-core rejects them at config load (fatal), so
+    // they are never emitted. The FrontedMeekCDN*/dial-override
+    // keys below are also fork additions: upstream ignores unknown
+    // keys, a fork core honours them. The manual CDN IP/domain
+    // fields therefore only take effect on a core that knows the
+    // keys; on the upstream core cdn/cdn-auto mean fronted-meek
+    // with the core's own fronting addresses.
     private val FRONTED_PROTOCOLS = listOf(
         "FRONTED-MEEK-OSSH",
         "FRONTED-MEEK-HTTP-OSSH",
@@ -102,11 +106,41 @@ object PsiphonConfigBuilder {
         else -> MODE_AUTO
     }
 
-    // Every mode is always valid: cdn/cdn-auto no longer take manual
-    // IP/SNI input (upstream core has no CDN dial overrides to feed).
-    fun isValid(rawMode: String, cdnIps: String, cdnSni: String): Boolean = true
+    /** Manual CDN edge IPs/CIDRs, split on comma/space/semicolon/newline. */
+    fun cdnIpList(raw: String): List<String> =
+        raw.split(',', ' ', ';', '\n', '\t').map { it.trim() }
+            .filter { it.isNotEmpty() }.distinct()
 
-    fun isValid(profile: PsiphonProfile): Boolean = true
+    /** Manual CDN domains (SNI), same separators as [cdnIpList]. */
+    fun cdnSniList(raw: String): List<String> =
+        raw.split(',', ' ', ';', '\n', '\t').map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }.distinct()
+
+    private fun isIpOrCidr(value: String): Boolean {
+        val host = value.substringBefore('/')
+        val prefix = value.substringAfter('/', "")
+        if (prefix.isNotEmpty() && (prefix.toIntOrNull() !in 0..32)) return false
+        if (host.contains(':')) return host.all { it in "0123456789abcdefABCDEF:." }
+        val parts = host.split('.')
+        return parts.size == 4 && parts.all { (it.toIntOrNull() ?: -1) in 0..255 }
+    }
+
+    private fun isDomain(value: String): Boolean =
+        value.length in 3..253 && value.contains('.') &&
+            value.all { it.isLetterOrDigit() || it == '-' || it == '.' } &&
+            !value.startsWith('.') && !value.endsWith('.') && !value.contains("..")
+
+    // Manual CDN fields are optional (empty = the core's own
+    // fronting), but anything typed must parse: a typo'd IP/domain
+    // silently ignored would look like the field does nothing.
+    fun isValid(rawMode: String, cdnIps: String, cdnSni: String): Boolean {
+        if (mode(rawMode) != MODE_CDN && mode(rawMode) != MODE_CDN_AUTO) return true
+        return cdnIpList(cdnIps).all { isIpOrCidr(it) } &&
+            cdnSniList(cdnSni).all { isDomain(it) }
+    }
+
+    fun isValid(profile: PsiphonProfile): Boolean =
+        isValid(profile.mode, profile.cdnIps, profile.cdnSni)
 
     @OptIn(ExperimentalEncodingApi::class)
     fun build(profile: PsiphonProfile, dataDirPath: String, socksPort: Int, httpPort: Int): String {
@@ -147,6 +181,41 @@ object PsiphonConfigBuilder {
                     // tactics round-trip delays establishment.
                     putJsonArray("LimitTunnelProtocols") { FRONTED_PROTOCOLS.forEach { add(it) } }
                     put("DisableTactics", true)
+                    // Manual CDN edge IP/domain from the sheet.
+                    // Fork-core keys (see FRONTED_PROTOCOLS note):
+                    // upstream ignores them, a CDN-fronting core
+                    // dials these edges with this SNI.
+                    val ips = cdnIpList(profile.cdnIps).filter { isIpOrCidr(it) }
+                    val snis = cdnSniList(profile.cdnSni).filter { isDomain(it) }
+                    if (ips.isNotEmpty() || snis.isNotEmpty()) {
+                        put("FrontedMeekDialOverridesProbability", 1.0)
+                        if (ips.isNotEmpty()) {
+                            putJsonArray("FrontedMeekDialOverrides") {
+                                ips.take(20).forEachIndexed { index, ip ->
+                                    addJsonObject {
+                                        put("OverrideID", "vexa-cdn-${index + 1}")
+                                        putJsonArray("DialAddresses") {
+                                            add(ip.substringBefore('/'))
+                                        }
+                                        snis.firstOrNull()?.let { put("SNIServerName", it) }
+                                        putJsonArray("VerifyServerNames") {
+                                            snis.forEach { add(it) }
+                                            add(ip.substringBefore('/'))
+                                        }
+                                        putJsonArray("ALPNProtocols") {
+                                            add("h2"); add("http/1.1")
+                                        }
+                                    }
+                                }
+                            }
+                            put("FrontedMeekCDNScanSpec", buildJsonObject {
+                                putJsonArray("IPCandidates") { ips.forEach { add(it) } }
+                                if (snis.isNotEmpty()) {
+                                    putJsonArray("SNIServerNames") { snis.forEach { add(it) } }
+                                }
+                            })
+                        }
+                    }
                 }
                 MODE_DIRECT -> {
                     putJsonArray("LimitTunnelProtocols") { NON_INPROXY_PROTOCOLS.forEach { add(it) } }

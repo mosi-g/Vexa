@@ -191,7 +191,17 @@ class StartPlanner(context: Context) {
             VpnManager.KIND_GEPH -> needed += listOf(ids.GEPH, ids.XRAY)
             KIND_RAKHSH -> needed += listOf(ids.RAKHSH, ids.XRAY)
             VpnManager.KIND_OPENCONNECT -> needed += listOf(ids.OPENCONNECT, ids.XRAY)
-            VpnManager.KIND_CROSS_CHAIN -> needed += ids.XRAY
+            VpnManager.KIND_CROSS_CHAIN -> {
+                needed += ids.XRAY
+                // Both hops gate their own cores here, so a missing
+                // MasterDNS/Cotten/sing-box/... core fails the plan
+                // with its name instead of mid-start.
+                runCatching { configRepository.crossChainMembers(profile) }
+                    .getOrNull()?.let { (inner, outer) ->
+                        needed += coreIdsFor(inner)
+                        needed += coreIdsFor(outer)
+                    }
+            }
             else -> Unit
         }
         // A sing-box fragment profile runs a sing-box sidecar beside
@@ -207,6 +217,35 @@ class StartPlanner(context: Context) {
         }
         val missing = needed.distinct().firstOrNull { !store.isInstalled(it) }
         return missing?.let { launcher.notInstalledMessage(appContext, it) }
+    }
+
+    /** Store cores one chain hop needs to start at all. */
+    private fun coreIdsFor(profile: VpnProfile): List<String> {
+        val ids = dev.vexa.vpn.core.store.CoreIds
+        val out = mutableListOf<String>()
+        when (engineKindOf(profile)) {
+            VpnManager.KIND_XRAY -> out += ids.XRAY
+            VpnManager.KIND_SINGBOX -> out += ids.SING_BOX
+            VpnManager.KIND_PSIPHON -> out += ids.PSIPHON
+            VpnManager.KIND_TOR -> out += ids.TOR
+            VpnManager.KIND_DNS_TUNNEL -> {
+                val engine = profile.dnsTunnelSettings()?.engine?.trim()?.lowercase()
+                out += if (engine in setOf("cottendns", "cotten", "cotton", "cottondns")) {
+                    ids.COTTENDNS
+                } else {
+                    ids.DNSTT
+                }
+            }
+            VpnManager.KIND_MASTERDNS -> out += ids.MASTERDNS
+            VpnManager.KIND_AETHER -> out += ids.AETHER
+            VpnManager.KIND_LANTERN -> out += ids.LANTERN
+            VpnManager.KIND_GEPH -> out += ids.GEPH
+            KIND_RAKHSH -> out += ids.RAKHSH
+            VpnManager.KIND_OPENCONNECT -> out += ids.OPENCONNECT
+            else -> Unit
+        }
+        if (profile.isSingBox && ids.SING_BOX !in out) out += ids.SING_BOX
+        return out
     }
 
     private fun autoSelectRemark(profile: VpnProfile): String {
@@ -300,6 +339,7 @@ class StartPlanner(context: Context) {
         profile: VpnProfile,
         carrier: Boolean = false,
         resolveServers: Boolean = false,
+        chainHop: Boolean = false,
     ): String {
         RakhshMeta.parse(profile.note)?.let { meta ->
             // Route + full entry TOML; the service promotes the route,
@@ -369,9 +409,12 @@ class StartPlanner(context: Context) {
             // clash API for stats/connections.
             return dev.vexa.vpn.domain.config.SingBoxConfigs.prepareForDesktop(
                 src.json,
-                socksPort = s.effectiveLocalProxyPort,
+                // A chain hop gets its own ephemeral port: the
+                // well-known local proxy port belongs to the front,
+                // and two sing-box hops must not collide on it.
+                socksPort = if (chainHop) freeRandomPort() else s.effectiveLocalProxyPort,
                 clashApiPort = dev.vexa.vpn.core.LocalPortPicker.pickRandom(),
-                lan = s.lanShare(lanListenAddresses(s)),
+                lan = if (chainHop) null else s.lanShare(lanListenAddresses(s)),
                 logLevel = s.logLevel.value,
                 ipv6Enabled = s.enableIpv6,
             ).json
@@ -467,31 +510,35 @@ class StartPlanner(context: Context) {
         return buildCrossChainWrapper(inner, outer)
     }
 
-    private fun buildCrossChainWrapper(rawInner: VpnProfile, outer: VpnProfile): String {
-        // A chained inner must dial through the carrier. System IKEv2
-        // cannot (it dials direct), so force it onto sing-box, whose
-        // endpoint takes the carrier detour in withCarrierProxy. If the
-        // forced form is unusable (certificate auth with only a
-        // KeyChain alias, no PEM), fail closed instead of leaking direct.
-        val runnableInner = rawInner.runnable()
-        if (runnableInner.isSystemIkev2) {
-            val settings = runnableInner.ikev2Settings()
+    private fun buildCrossChainWrapper(rawInner: VpnProfile, rawOuter: VpnProfile): String {
+        // A chained hop must dial through / be dialed through the
+        // carrier. System IKEv2 cannot (it dials direct), so either
+        // hop is forced onto sing-box, whose endpoint is an ordinary
+        // outbound with a carrier detour. If the forced form is
+        // unusable (certificate auth with only a KeyChain alias, no
+        // PEM), fail closed instead of leaking direct.
+        fun forced(profile: VpnProfile, role: String): VpnProfile {
+            val runnable = profile.runnable()
+            if (!runnable.isSystemIkev2) return runnable
+            val settings = runnable.ikev2Settings()
             if (settings == null || !settings.copy(engine = Ikev2Engine.SING_BOX).isValid) {
                 dev.vexa.vpn.core.LogBus.append(
-                    "E/Aether: chained IKEv2 profile '${runnableInner.name}' cannot run on " +
+                    "E/Chain: chained IKEv2 $role '${runnable.name}' cannot run on " +
                         "sing-box (certificate auth needs PEM material, not a system alias); " +
-                        "refusing to dial direct outside the carrier",
+                        "refusing to dial direct outside the chain",
                 )
                 throw IllegalStateException(
                     "chained IKEv2 profile cannot run on sing-box; refusing direct system IKEv2",
                 )
             }
             dev.vexa.vpn.core.LogBus.append(
-                "I/Aether: chained IKEv2 profile '${runnableInner.name}' forced to sing-box " +
-                    "so it dials via the carrier, not the direct system VPN",
+                "I/Chain: chained IKEv2 $role '${runnable.name}' forced to sing-box " +
+                    "so it rides the chain, not the direct system VPN",
             )
+            return runnable.runnable(forceSingBoxIkev2 = true)
         }
-        val inner = runnableInner.runnable(forceSingBoxIkev2 = true)
+        val inner = forced(rawInner, "exit")
+        val outer = forced(rawOuter, "carrier")
         if (inner.isTor &&
             !dev.vexa.vpn.core.tor.TorConfigBuilder.supportsUpstreamProxy(
                 settingsRepository.settings.value,
@@ -501,47 +548,32 @@ class StartPlanner(context: Context) {
                 dev.vexa.vpn.data.config.CrossChainUnsupportedException.DIALER, inner.name,
             )
         }
-        // Lantern has no upstream-proxy setting, so it can only ever be
-        // the carrier; canDialThroughProxy already keeps it out of the
-        // picker, this guards hand-built/imported pairs.
-        if (inner.isLantern) {
+        // Engines with no upstream-proxy setting can only ever be
+        // the carrier; canDialThroughProxy already keeps them out
+        // of the picker, this guards hand-built/imported pairs.
+        // MasterDNS/CottenDNS/dnstt and Rakhsh are in that set: their
+        // cores dial resolvers / the peer direct. OpenConnect owns
+        // the TUN and can be neither hop.
+        if (!inner.canDialThroughProxy) {
             throw dev.vexa.vpn.data.config.CrossChainUnsupportedException(
                 dev.vexa.vpn.data.config.CrossChainUnsupportedException.DIALER, inner.name,
             )
         }
-        // Geph likewise: no upstream-proxy setting, direct only. It
-        // can be the carrier (outer), never the inner.
-        if (inner.isGeph) {
-            throw dev.vexa.vpn.data.config.CrossChainUnsupportedException(
-                dev.vexa.vpn.data.config.CrossChainUnsupportedException.DIALER, inner.name,
-            )
-        }
-        // Firefox as inner is supported: the CONNECT bridge dials
-        // its edge (and renews its ProxyPass) through the carrier
-        // SOCKS when chained -- see FirefoxController's
-        // upstreamSocksPort and the service's startCrossInner.
-        // The embedded Rakhsh core takes no upstream proxy and is not
-        // wired as a chain carrier; it runs alone or not at all.
-        if (RakhshMeta.parse(inner.note) != null) {
-            throw dev.vexa.vpn.data.config.CrossChainUnsupportedException(
-                dev.vexa.vpn.data.config.CrossChainUnsupportedException.DIALER, inner.name,
-            )
-        }
-        if (RakhshMeta.parse(outer.note) != null) {
+        if (!outer.canCarryChain) {
             throw dev.vexa.vpn.data.config.CrossChainUnsupportedException(
                 dev.vexa.vpn.data.config.CrossChainUnsupportedException.CARRIER, outer.name,
             )
         }
         return org.json.JSONObject().apply {
             put("innerKind", engineKindOf(inner))
-            put("inner", engineConfigOf(inner))
+            put("inner", engineConfigOf(inner, chainHop = true))
             // Hop names travel with the wrapper so a runtime failure
             // can say WHICH hop died, not just "chain failed".
             put("innerName", inner.name)
             put("outerName", outer.name)
             put("outerKind", engineKindOf(outer))
 
-            put("outer", engineConfigOf(outer, carrier = true))
+            put("outer", engineConfigOf(outer, carrier = true, chainHop = true))
         }.toString()
     }
 

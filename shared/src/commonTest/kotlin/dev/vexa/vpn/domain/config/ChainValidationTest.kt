@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class ChainValidationTest {
 
@@ -155,5 +156,42 @@ class ChainValidationTest {
         val a = vless("a", "A", "a.example.com")
         val problem = ChainValidation.validateProxyChain(listOf("a"), mapOf(a.id to a))
         assertEquals(ChainProblemKind.TooFewMembers, problem?.kind)
+    }
+
+    @Test
+    fun carrierAndExitCapabilities() {
+        val master = managed("m", "Master", ProfileSource.MasterDns(MasterDnsProfile()))
+        val cotten = managed(
+            "c", "Cotten",
+            ProfileSource.DnsTunnel(DnsTunnelProfile(engine = "cottendns", domain = "d.example", publicKey = "k")),
+        )
+        val doh = managed(
+            "d", "DoH",
+            ProfileSource.DnsTunnel(DnsTunnelProfile(engine = "doh", domain = "", publicKey = "")),
+        )
+        val ssh = managed("s", "SSH", ProfileSource.Ssh(SshProfile(host = "h.example")))
+        val singbox = managed("sb", "SB", ProfileSource.SingBoxConfig("{}"))
+        val auto = managed("au", "Auto", ProfileSource.AutoSelect())
+        val lantern = managed("l", "Lantern", ProfileSource.Lantern())
+        val geph = managed("g", "Geph", ProfileSource.Geph())
+        val openConnect = managed("oc", "OC", ProfileSource.OpenConnect(OpenConnectProfile()))
+        val rakhsh = link("r", "Rakhsh", "rakhsh://tls").copy(protocol = "RAKHSH")
+
+        // DNS tunnels carry (TCP only) but cannot dial through a carrier.
+        assertTrue(master.canCarryChain); assertFalse(master.canDialThroughProxy)
+        assertTrue(cotten.canCarryChain); assertFalse(cotten.canDialThroughProxy)
+        assertFalse(master.carrierRelaysUdp); assertFalse(cotten.carrierRelaysUdp)
+        // Standalone DoH is DNS-only direct egress: neither hop.
+        assertFalse(doh.canCarryChain); assertFalse(doh.canDialThroughProxy)
+        // SSH, full sing-box and auto-select work on both sides.
+        assertTrue(ssh.canCarryChain); assertTrue(ssh.canDialThroughProxy)
+        assertTrue(singbox.canCarryChain); assertTrue(singbox.canDialThroughProxy)
+        assertTrue(auto.canCarryChain); assertTrue(auto.canDialThroughProxy)
+        // No upstream setting: carrier only.
+        assertTrue(lantern.canCarryChain); assertFalse(lantern.canDialThroughProxy)
+        assertTrue(geph.canCarryChain); assertFalse(geph.canDialThroughProxy)
+        assertTrue(rakhsh.canCarryChain); assertFalse(rakhsh.canDialThroughProxy)
+        // OpenConnect owns the TUN: neither hop.
+        assertFalse(openConnect.canCarryChain); assertFalse(openConnect.canDialThroughProxy)
     }
 }

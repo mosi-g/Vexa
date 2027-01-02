@@ -110,4 +110,26 @@ class SingBoxTest {
         assertTrue(prepared.json.contains(""""level": "warn"""") || prepared.json.contains(""""level":"warn""""))
         assertTrue(prepared.json.contains(SingBoxConfigs.TUN_TAG))
     }
+
+    @Test
+    fun withCarrierProxyDetoursOutboundsDirectAndDns() {
+        val out = SingBoxConfigs.withCarrierProxy(fullConfig, 1080)
+        // Members and the direct outbound dial through the carrier;
+        // the selector group itself is left alone.
+        assertTrue(out.contains("\"detour\":\"vexa-carrier\""), out)
+        assertTrue(out.contains("\"tag\":\"vexa-carrier\""), out)
+        assertTrue(out.contains("\"server_port\":1080"), out)
+    }
+
+    @Test
+    fun withCarrierProxyFailsClosedWithNothingToPatch() {
+        val config = """{"outbounds":[{"type":"block","tag":"block"}]}"""
+        var threw = false
+        try {
+            SingBoxConfigs.withCarrierProxy(config, 1080)
+        } catch (e: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
 }

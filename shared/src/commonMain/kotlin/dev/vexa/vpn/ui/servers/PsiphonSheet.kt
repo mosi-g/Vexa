@@ -61,7 +61,9 @@ fun PsiphonSheet(
     var workers by remember {
         mutableStateOf(PsiphonConfigBuilder.snapWorkers(initial?.workers ?: PsiphonConfigBuilder.DEFAULT_WORKERS))
     }
-    val isValid = PsiphonConfigBuilder.isValid(mode, "", "")
+    var cdnIps by remember { mutableStateOf(initial?.cdnIps ?: "") }
+    var cdnSni by remember { mutableStateOf(initial?.cdnSni ?: "") }
+    val isValid = PsiphonConfigBuilder.isValid(mode, cdnIps, cdnSni)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -100,6 +102,30 @@ fun PsiphonSheet(
                 selected = mode,
                 onSelect = { mode = it },
             )
+            if (mode == PsiphonConfigBuilder.MODE_CDN ||
+                mode == PsiphonConfigBuilder.MODE_CDN_AUTO
+            ) {
+                OutlinedTextField(
+                    value = cdnIps,
+                    onValueChange = { cdnIps = it },
+                    label = { Text(stringResource(Res.string.psiphon_cdn_ips)) },
+                    placeholder = { Text("1.2.3.4, 5.6.7.8") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = cdnSni,
+                    onValueChange = { cdnSni = it },
+                    label = { Text(stringResource(Res.string.psiphon_cdn_sni)) },
+                    placeholder = { Text("example.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    stringResource(Res.string.psiphon_cdn_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             PickerField(
                 label = stringResource(Res.string.psiphon_workers),
                 options = PsiphonConfigBuilder.WORKERS.map { it to it.toString() },
@@ -119,8 +145,8 @@ fun PsiphonSheet(
                         PsiphonProfile(
                             country = country.trim(),
                             mode = mode,
-                            cdnIps = initial?.cdnIps ?: "",
-                            cdnSni = initial?.cdnSni ?: "",
+                            cdnIps = cdnIps.trim(),
+                            cdnSni = cdnSni.trim(),
                             workers = workers,
                             overAether = overAether,
                             aetherProfileId = aetherProfileId,
