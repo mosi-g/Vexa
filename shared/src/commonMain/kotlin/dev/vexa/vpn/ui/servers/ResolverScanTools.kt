@@ -84,6 +84,28 @@ internal fun ResolverScanTools(
             Text(stringResource(Res.string.dnsscan_local), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+    OutlinedButton(
+        onClick = {
+            scope.launch {
+                val picked = platform.pickFileBytes() ?: return@launch
+                val found = withContext(Dispatchers.Default) {
+                    parseResolverFile(picked.bytes.decodeToString())
+                }
+                if (found.isEmpty()) {
+                    platform.toast(getString(Res.string.resolver_import_none))
+                } else {
+                    onAddResolvers?.invoke(found)
+                    platform.toast(getString(Res.string.resolver_import_added, found.size))
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Icon(painterResource(Res.drawable.ic_upload), contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(Res.string.resolver_import_file), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     if (scanning) {
         val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { scanning = false }, sheetState = state) {
@@ -103,4 +125,27 @@ internal fun ResolverScanTools(
             )
         }
     }
+}
+
+
+/** Extract resolver addresses from a user file: one per line,
+ *  CSV, JSON, or free text. IPv4 (optionally host:port) and
+ *  bracketed/plain IPv6 are kept; duplicates and invalid IPv4
+ *  octets are dropped, order preserved. */
+internal fun parseResolverFile(text: String): List<String> {
+    val ipv4 = Regex("""(?<![0-9.])(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?(?![0-9.])""")
+    val found = linkedSetOf<String>()
+    ipv4.findAll(text).forEach { m ->
+        val ip = m.groupValues[1]
+        if (ip.split('.').all { it.toInt() in 0..255 }) {
+            val port = m.groupValues[2].toIntOrNull()
+            found += if (port != null && port in 1..65535) "$ip:$port" else ip
+        }
+    }
+    // Plain/bracketed IPv6 tokens (must contain :: or >=4 groups).
+    Regex("""\[?([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})\]?""").findAll(text).forEach { m ->
+        val ip = m.groupValues[1]
+        if (ip.contains("::") || ip.count { it == ':' } >= 4) found += ip.lowercase()
+    }
+    return found.toList()
 }

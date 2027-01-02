@@ -905,6 +905,9 @@
     <string name="resolver_parallelism">Resolver MTU parallelism</string>
     <string name="resolver_parallelism_hint">Every resolver in the list is tested. More parallel tests can make the first connection faster, but may put pressure on the phone.</string>
     <string name="resolver_ping_timeout">Ping timeout (ms)</string>
+    <string name="resolver_import_file">Import from file</string>
+    <string name="resolver_import_added">Imported %1$d resolvers from file</string>
+    <string name="resolver_import_none">No resolver addresses found in that file</string>
     <string name="openconnect_add_title">Add OpenConnect</string>
     <string name="openconnect_server">Server (host or URL)</string>
     <string name="openconnect_protocol">Protocol</string>
