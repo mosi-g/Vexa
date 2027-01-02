@@ -301,61 +301,36 @@ class MasterDnsController(
 
         if (all.any { '/' in it }) return p
         val domain = p.domains.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-        // Repeat connects skip prescreen entirely: the previous
-        // ranking for this exact resolver list + domain is reused
-        // for a few hours (network paths do not reshuffle hourly),
-        // and the core's own background recheck still validates.
-        prescreenCacheRead(all, domain)?.let { cached ->
-            mirrorNote("reusing cached ranking of ${cached.size} resolvers (prescreen skipped)")
-            return p.copy(resolvers = cached.joinToString(","))
-        }
-        mirrorNote("checking ${all.size} resolvers before the MTU scan…")
-        // Every resolver in the list is tested (no 24/32 cap);
-        // parallelism only bounds how many run at once. All that
-        // answer go to the core's MTU scan, fastest first.
+        // The cache never replaces the list: every connect merges
+        // the cached ranking with the current list (proven first,
+        // then everything else, including resolvers added since
+        // the cache was written) and probes the whole merged set.
+        val cacheFile = File(filesDir, "masterdns/prescreen-cache.txt")
+        val cacheKey = ResolverRankCache.key(
+            domain, p.resolverParallelism, p.resolverPingTimeoutMs,
+        )
+        val cached = ResolverRankCache.read(cacheFile, cacheKey)
+        val merged = ResolverRankCache.merge(cached, all)
+        val proven = merged.count { it in cached }
+        mirrorNote(
+            "checking ${merged.size} resolvers before the MTU scan " +
+                "($proven cached, ${merged.size - proven} new from the list)…",
+        )
+        // Every resolver in the merged set is tested (no 24/32
+        // cap); parallelism only bounds how many run at once. All
+        // that answer go to the core's MTU scan, fastest first.
         val fastest = DnsProbe.fastest(
-            all, count = all.size, tunnelDomain = domain,
+            merged, count = merged.size, tunnelDomain = domain,
             timeoutMs = p.resolverPingTimeoutMs.coerceIn(100, 10_000),
             concurrency = p.resolverParallelism.coerceIn(8, 1000),
         )
         if (fastest.isEmpty()) {
-            mirrorNote("no resolver answered the quick check; the client will test all ${all.size}")
-            return p
+            mirrorNote("no resolver answered the quick check; the client will test all ${merged.size}")
+            return p.copy(resolvers = merged.joinToString(","))
         }
-        mirrorNote("${fastest.size} of ${all.size} resolvers answered; all of them go to the MTU scan")
-        prescreenCacheWrite(all, domain, fastest)
+        mirrorNote("${fastest.size} of ${merged.size} resolvers answered; all of them go to the MTU scan")
+        ResolverRankCache.write(cacheFile, cacheKey, fastest)
         return p.copy(resolvers = fastest.joinToString(","))
-    }
-
-    private fun prescreenCacheFile() = File(filesDir, "masterdns/prescreen-cache.txt")
-
-    private fun prescreenKey(all: List<String>, domain: String): String =
-        (domain.lowercase() + "|all|" + settings.resolverParallelism + "|" +
-            settings.resolverPingTimeoutMs + "|" +
-            all.sorted().joinToString(",")).hashCode().toString()
-
-    private fun prescreenCacheRead(all: List<String>, domain: String): List<String>? {
-        val f = prescreenCacheFile()
-        if (!f.exists()) return null
-        val lines = runCatching { f.readLines() }.getOrNull() ?: return null
-        if (lines.size < 3) return null
-        if (lines[0] != prescreenKey(all, domain)) return null
-        val at = lines[1].toLongOrNull() ?: return null
-        if (System.currentTimeMillis() - at > PRESCREEN_CACHE_TTL_MS) return null
-        val cached = lines.drop(2).map { it.trim() }.filter { it in all }
-        return cached.takeIf { it.isNotEmpty() }
-    }
-
-    private fun prescreenCacheWrite(all: List<String>, domain: String, fastest: List<String>) {
-        runCatching {
-            val f = prescreenCacheFile()
-            f.parentFile?.mkdirs()
-            f.writeText(
-                prescreenKey(all, domain) + "\n" +
-                    System.currentTimeMillis() + "\n" +
-                    fastest.joinToString("\n") + "\n",
-            )
-        }
     }
 
     private fun mirrorNote(message: String) {
@@ -501,8 +476,6 @@ class MasterDnsController(
         val SESSION_FAILED = Regex("""Session initialization failed:\s*(.*)$""")
 
         const val SESSION_FAILURES_TO_GIVE_UP = 3
-
-        const val PRESCREEN_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
 
         const val PROBE_CACHE_MS = 5_000L
 
